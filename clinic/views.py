@@ -3,22 +3,39 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 from django.contrib.auth.models import User
+from django.contrib import messages
 
 import requests
 
 from . import services
-from .models import DoctorProfile
+from .models import DoctorProfile, ChainBlock
+
 
 def _require_doctor(user):
     if not services.is_doctor(user):
         raise PermissionDenied
 
 
-def index(request):
-    return render(request, "clinic/index.html", {
+def _node_meta():
+    """Общие поля о текущем узле и консенсусе."""
+    peers = [p for p in getattr(settings, "PEERS", []) if p]
+    return {
         "node_id": settings.NODE_ID,
         "node_role": settings.NODE_ROLE,
+        "is_leader": settings.NODE_ID == getattr(settings, "LEADER_ID", ""),
+        "leader_id": getattr(settings, "LEADER_ID", ""),
+        "quorum": getattr(settings, "QUORUM", 2),
+        "total_nodes": 1 + len(peers),
+    }
+
+
+def index(request):
+    ctx = _node_meta()
+    ctx.update({
+        "local_height": services.local_height(),
+        "last_hash": services.local_last_hash(),
     })
+    return render(request, "clinic/index.html", ctx)
 
 
 @login_required
@@ -26,14 +43,10 @@ def data(request):
     is_valid, error_info = services.validate_chain()
 
     if request.method == "POST":
-        # Ищем пациента по имени, которое ввел врач
         patient_name = request.POST.get("patient_name")
         try:
-            # Ищем пользователя в базе по имени
             target_patient = User.objects.get(username=patient_name)
         except User.DoesNotExist:
-            # Если такого пациента нет, можно вывести ошибку (пока просто игнорируем или создадим)
-            # В идеале тут нужно вернуть форму с ошибкой
             return render(request, "clinic/data.html", {
                 "records": services.build_records_view(),
                 "is_valid": is_valid,
@@ -41,7 +54,6 @@ def data(request):
                 "error": f"Пациент с именем {patient_name} не найден"
             })
 
-        # Проверка того, что пациент закреплен за врачом
         try:
             doctor_profile = request.user.doctor_profile
         except DoctorProfile.DoesNotExist:
@@ -60,18 +72,47 @@ def data(request):
                 "error": f"Пациент {patient_name} не закреплён за вами",
             })
 
-        # Добавляем блок для найденного пациента
-        services.add_block(target_patient, "medical_record", {
+        payload = {
             "patient_name": patient_name,
             "diagnosis": request.POST.get("diagnosis"),
-        })
-        return redirect(request.path)
+        }
         
+        # --- ИСПРАВЛЕННЫЙ БЛОК ЛОГИКИ ---
+        try:
+            if services.is_leader():
+                services.add_block(target_patient, "medical_record", payload)
+                messages.success(request, "Запись успешно добавлена в блокчейн!")
+            else:
+                services.add_block(target_patient, "medical_record", payload)
+                next_index = services.local_height() + 1
+                messages.warning(
+                    request, 
+                    f"Запись #{next_index} отправлена на согласование лидеру ({settings.LEADER_ID}). "
+                    "Она появится в цепочке после достижения кворума."
+                )
+        except ValueError as e:
+            messages.error(request, str(e))
+            
+        return redirect(request.path)
+
     return render(request, "clinic/data.html", {
         "records": services.build_records_view(),
         "is_valid": is_valid,
         "error_info": error_info,
     })
+
+
+@login_required
+def blocks(request):
+    """Просмотр всей цепочки (все типы блоков)."""
+    all_blocks = list(ChainBlock.objects.all().order_by("index"))
+    is_valid, error_info = services.validate_chain()
+    return render(request, "clinic/blocks.html", {
+        "blocks": all_blocks,
+        "is_valid": is_valid,
+        "error_info": error_info,
+    })
+
 
 @login_required
 def doctor_list(request):
@@ -105,8 +146,6 @@ def _headers():
 
 
 def _url(base, path):
-    # clinic.urls подключён как path("clinic/", include(...)),
-    # значит API живёт под /clinic/network/...
     return f"{base}/clinic/network{path}"
 
 
@@ -178,12 +217,11 @@ def _broadcast_last_block():
         try:
             results.append({"peer": peer, **_post_block(peer, block)})
         except requests.RequestException as exc:
-            results.append({"peer": peer, "_status": None, "error": str(exc)})
+            results.append({"peer": peer, "status_code": None, "error": str(exc)})
     return results
 
 
 def _sync_from_peers():
-    """Догнать пиров: GET height → GET blocks?from=N → validate → add."""
     local_index = services.local_height()
     report = []
     for peer in _peers():
@@ -198,9 +236,7 @@ def _sync_from_peers():
             for block in data.get("blocks", []):
                 ok, err = services.validate_incoming_block(block)
                 if not ok:
-                    rep["errors"].append(
-                        {"index": block.get("index"), "error": err}
-                    )
+                    rep["errors"].append({"index": block.get("index"), "error": err})
                     break
                 services.add_block_from_dict(block)
                 rep["accepted"] += 1
@@ -209,6 +245,22 @@ def _sync_from_peers():
             rep["errors"].append({"error": str(exc)})
         report.append(rep)
     return report
+
+
+def _classify_error(text: str) -> str:
+    """Грубая классификация ошибки для UI."""
+    if not text:
+        return "прочее"
+    t = text.lower()
+    if "timeout" in t or "timed out" in t:
+        return "тайм-аут"
+    if "mismatch" in t or "prev_hash" in t or "content_hash" in t or "hash" in t:
+        return "некорректный блок / подмена"
+    if "forbidden" in t or "token" in t:
+        return "нет доступа (токен)"
+    if "connection" in t or "refused" in t:
+        return "узел недоступен"
+    return "прочее"
 
 
 @login_required
@@ -227,12 +279,22 @@ def network(request):
     if sync_report is not None:
         peers_info = _collect_peers_info()
 
-    return render(request, "clinic/network.html", {
-        "node_id": settings.NODE_ID,
-        "node_role": settings.NODE_ROLE,
+    # обогащаем отчёты типом ошибки для шаблона
+    if sync_report:
+        for r in sync_report:
+            for e in r.get("errors", []):
+                e["kind"] = _classify_error(e.get("error", ""))
+    if broadcast_report:
+        for r in broadcast_report:
+            r["kind"] = _classify_error(r.get("error", ""))
+
+    ctx = _node_meta()
+    ctx.update({
         "peers_info": peers_info,
         "sync_report": sync_report,
         "broadcast_report": broadcast_report,
         "local_height": services.local_height(),
         "peer_nodes_setting": settings.PEERS,
+        "pending": services.list_pending(),
     })
+    return render(request, "clinic/network.html", ctx)

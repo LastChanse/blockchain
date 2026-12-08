@@ -14,6 +14,33 @@
     </p>
 </div>
 
+<h3>Лидер и кворум</h3>
+<div class="card">
+    <p><strong>Лидер сети:</strong> {{ leader_id }}
+        {% if is_leader %}<span class="badge badge-ok">этот узел</span>{% endif %}
+    </p>
+    <p><strong>Кворум:</strong> {{ quorum }} из {{ total_nodes }}</p>
+    {% if not is_leader %}
+        <p style="color:#991b1b;">
+            Создавать и предлагать новые блоки может только лидер.
+            При недоступности лидера создание блоков приостановлено.
+        </p>
+    {% endif %}
+</div>
+
+<h3>Незавершённые операции</h3>
+<div class="card">
+    {% if pending %}
+        <ul>
+            {% for p in pending %}
+                <li>#{{ p.index }} — {{ p.status }}</li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p>Нет незавершённых операций.</p>
+    {% endif %}
+</div>
+
 <h3>Состояние соседей</h3>
 {% if peers_info %}
 <table class="table">
@@ -67,7 +94,7 @@
 <h3>Отчёт синхронизации</h3>
 <table class="table">
     <thead>
-        <tr><th>Сосед</th><th>Принято блоков</th><th>Ошибки</th></tr>
+        <tr><th>Сосед</th><th>Принято</th><th>Ошибки</th></tr>
     </thead>
     <tbody>
         {% for r in sync_report %}
@@ -77,6 +104,7 @@
             <td>
                 {% for e in r.errors %}
                     <div style="color:#991b1b;">
+                        <span class="badge badge-broken">{{ e.kind }}</span>
                         {% if e.index %}блок #{{ e.index }}: {% endif %}{{ e.error }}
                     </div>
                 {% empty %}—{% endfor %}
@@ -91,13 +119,17 @@
 <h3>Отчёт рассылки</h3>
 <table class="table">
     <thead>
-        <tr><th>Сосед</th><th>HTTP</th><th>Ответ</th></tr>
+        <tr><th>Сосед</th><th>HTTP</th><th>Тип</th><th>Ответ</th></tr>
     </thead>
     <tbody>
         {% for r in broadcast_report %}
         <tr>
             <td><code>{{ r.peer }}</code></td>
             <td>{{ r.status_code|default:"—" }}</td>
+            <td>
+                {% if r.error %}<span class="badge badge-broken">{{ r.kind }}</span>
+                {% else %}—{% endif %}
+            </td>
             <td>
                 {% if r.error %}
                     <span style="color:#991b1b;">{{ r.error }}</span>

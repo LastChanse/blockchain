@@ -143,3 +143,11 @@ LOGIN_REDIRECT_URL = '/accounts/redirect/'
 LOGOUT_REDIRECT_URL = '/accounts/login/'
 
 PEERS = env.list("PEERS", default=[])
+
+PEERS = env.list("PEERS", default=[])
+
+# Консенсус
+# ID узла-лидера. Создавать/предлагать блоки может только он.
+LEADER_ID = env.str("LEADER_ID", "node0")
+# Сколько подтверждений нужно для принятия блока (включая лидера).
+QUORUM = env.int("QUORUM", 2)

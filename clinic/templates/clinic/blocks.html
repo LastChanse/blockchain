@@ -1,0 +1,59 @@
+{% extends "clinic/base.html" %}
+
+{% block title %}Блоки — Узел клиники{% endblock %}
+
+{% block content %}
+<h2>Цепочка блоков</h2>
+
+{% if is_valid %}
+    <div class="card" style="background:#dcfce7; border-color:#86efac; color:#166534; margin-bottom:1rem;">
+        <strong>Цепочка валидна.</strong> Хэши и связи сходятся.
+    </div>
+{% else %}
+    <div class="card" style="background:#fee2e2; border-color:#f87171; color:#991b1b; margin-bottom:1rem;">
+        <strong>Цепочка скомпрометирована!</strong><br>
+        Блок <b>#{{ error_info.index }}</b>: {{ error_info.error }}
+    </div>
+{% endif %}
+
+{% if blocks %}
+<table class="table">
+    <thead>
+        <tr>
+            <th>#</th>
+            <th>Тип</th>
+            <th>Prev hash</th>
+            <th>Hash</th>
+            <th>Content hash</th>
+            <th>Payload</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for b in blocks %}
+        <tr>
+            <td>#{{ b.index }}</td>
+            <td>
+                {% if b.type == "genesis" %}
+                    <span class="badge" style="background:#e0e7ff;color:#3730a3;">genesis</span>
+                {% elif b.type == "medical_record" %}
+                    <span class="badge badge-ok">medical_record</span>
+                {% else %}
+                    <span class="badge" style="background:#e5e7eb;color:#374151;">{{ b.type }}</span>
+                {% endif %}
+            </td>
+            <td><span class="hash-text" title="{{ b.prev_hash }}">{{ b.prev_hash|slice:":12" }}...</span></td>
+            <td><span class="hash-text" title="{{ b.hash }}">{{ b.hash|slice:":12" }}...</span></td>
+            <td>
+                {% if b.content_hash %}
+                    <span class="hash-text" title="{{ b.content_hash }}">{{ b.content_hash|slice:":12" }}...</span>
+                {% else %}—{% endif %}
+            </td>
+            <td><code style="font-size:0.8em;">{{ b.payload }}</code></td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<div class="card"><p>Блоков нет.</p></div>
+{% endif %}
+{% endblock %}

@@ -4,8 +4,29 @@
 
 {% block content %}
 <h2>Узел клиники</h2>
-<dl>
-    <dt>ID узла:</dt><dd>{{ node_id }}</dd>
-    <dt>Роль:</dt><dd>{{ node_role }}</dd>
-</dl>
+
+<div class="card">
+    <dl>
+        <dt>ID узла:</dt><dd>{{ node_id }}</dd>
+        <dt>Роль:</dt><dd>{{ node_role }}</dd>
+        <dt>Роль в консенсусе:</dt>
+        <dd>
+            {% if is_leader %}
+                <span class="badge badge-ok">лидер</span>
+            {% else %}
+                <span class="badge" style="background:#e5e7eb;color:#374151;">участник</span>
+            {% endif %}
+        </dd>
+        <dt>Лидер сети:</dt><dd>{{ leader_id }}</dd>
+        <dt>Кворум:</dt><dd>{{ quorum }} из {{ total_nodes }}</dd>
+        <dt>Высота цепочки:</dt><dd>#{{ local_height }}</dd>
+        <dt>Последний хэш:</dt>
+        <dd><span class="hash-text" title="{{ last_hash }}">{{ last_hash|slice:":16" }}...</span></dd>
+    </dl>
+</div>
+
+<p>
+    <a href="{% url 'clinic-blocks' %}">Посмотреть все блоки</a> ·
+    <a href="{% url 'clinic-network' %}">Состояние сети</a>
+</p>
 {% endblock %}

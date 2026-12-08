@@ -11,21 +11,20 @@
         <h1>Узел клиники</h1>
         <nav>
             <div class="nav-links">
-				<a href="{% url 'clinic-index' %}">Главная</a>
-				<a href="{% url 'clinic-data' %}" id="link-clinic-data">Данные</a>
-				<a href="{% url 'clinic-network' %}">Сеть</a>
-				
-				<!-- Кнопка "Врач" видна только тем, у кого есть профиль врача (чтобы не было 403) -->
-				{% if user.doctor_profile or user.is_superuser %}
-					<a href="{% url 'clinic-doctor-list' %}" id="link-clinic-doctor">Врач</a>
-				{% endif %}
+                <a href="{% url 'clinic-index' %}">Главная</a>
+                <a href="{% url 'clinic-data' %}" id="link-clinic-data">Данные</a>
+                <a href="{% url 'clinic-blocks' %}">Блоки</a>
+                <a href="{% url 'clinic-network' %}">Сеть</a>
 
-				<!-- Кнопка "Портал" видна только пациентам (у кого нет профиля врача) -->
-				{% if not user.doctor_profile and not user.is_superuser %}
-					<a href="{% url 'portal-index' %}">Портал</a>
-				{% endif %}
-			</div>
-            
+                {% if user.doctor_profile or user.is_superuser %}
+                    <a href="{% url 'clinic-doctor-list' %}" id="link-clinic-doctor">Врач</a>
+                {% endif %}
+
+                {% if not user.doctor_profile and not user.is_superuser %}
+                    <a href="{% url 'portal-index' %}">Портал</a>
+                {% endif %}
+            </div>
+
             <div class="user-info">
                 {% if user.is_authenticated %}
                     <span style="color: #cbd8e8;">Вы: <strong>{{ user.username }}</strong></span>
@@ -41,10 +40,22 @@
     </header>
 
     <main>
+        {% if messages %}
+            {% for message in messages %}
+                <div class="card" style="
+                    {% if message.tags == 'success' %}background: #dcfce7; border-color: #86efac; color: #166534;
+                    {% elif message.tags == 'warning' %}background: #fef3c7; border-color: #fcd34d; color: #92400e;
+                    {% else %}background: #fee2e2; border-color: #f87171; color: #991b1b;{% endif %}
+                    margin-bottom: 1rem;">
+                    <strong>{{ message }}</strong>
+                </div>
+            {% endfor %}
+        {% endif %}
+
         {% block content %}{% endblock %}
     </main>
 
     <footer>Блокчейн. Больница. Узел клиники.</footer>
-	<script src="{% static 'js/auth-alert.js' %}"></script>
+    <script src="{% static 'js/auth-alert.js' %}"></script>
 </body>
 </html>

@@ -21,6 +21,9 @@ def network_height(request):
         "node_id": settings.NODE_ID,
         "height": services.local_height(),
         "last_hash": services.local_last_hash(),
+        "is_leader": services.is_leader(),
+        "leader_id": getattr(settings, "LEADER_ID", ""),
+        "quorum": services.quorum_size(),
     })
 
 
@@ -50,8 +53,6 @@ def network_blocks(request):
         ]
         return JsonResponse({"blocks": blocks})
 
-    # POST
-    import json
     try:
         data = json.loads(request.body.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
@@ -63,3 +64,83 @@ def network_blocks(request):
 
     services.add_block_from_dict(data)
     return JsonResponse({"ok": True, "index": data["index"]})
+
+
+@csrf_exempt
+@require_POST
+def network_propose(request):
+    """Лидер предлагает блок."""
+    if not _check_token(request):
+        return JsonResponse({"error": "forbidden"}, status=403)
+    try:
+        data = json.loads(request.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "bad json"}, status=400)
+
+    ok, err = services.validate_incoming_block(data)
+    if not ok:
+        return JsonResponse({"ok": False, "error": err}, status=400)
+
+    try:
+        # Создаем PendingBlock вручную
+        from .models import PendingBlock
+        if PendingBlock.objects.filter(index=int(data["index"])).exists():
+            return JsonResponse({"ok": False, "error": "pending already exists"}, status=409)
+        
+        pending = PendingBlock.objects.create(
+            index=int(data["index"]),
+            type=data["type"],
+            timestamp=data["timestamp"],
+            prev_hash=data["prev_hash"],
+            hash=data["hash"],
+            payload=data["payload"],
+            content_hash=data["content_hash"],
+            proposed_by=data.get("proposed_by") or settings.NODE_ID,
+            approvals=[settings.NODE_ID],
+            status="pending"
+        )
+    except Exception as e:
+        return JsonResponse({"ok": False, "error": str(e)}, status=400)
+
+    return JsonResponse({"ok": True, "index": pending.index})
+
+
+@csrf_exempt
+@require_POST
+def network_confirm(request):
+    if not _check_token(request):
+        return JsonResponse({"error": "forbidden"}, status=403)
+    try:
+        data = json.loads(request.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "bad json"}, status=400)
+    ok, err = services.confirm_pending(int(data["index"]), node_id=settings.NODE_ID)
+    if not ok:
+        return JsonResponse({"ok": False, "error": err}, status=400)
+    return JsonResponse({"ok": True})
+
+
+@csrf_exempt
+@require_POST
+def network_reject(request):
+    if not _check_token(request):
+        return JsonResponse({"error": "forbidden"}, status=403)
+    try:
+        data = json.loads(request.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "bad json"}, status=400)
+    ok, err = services.reject_pending(
+        int(data["index"]),
+        node_id=settings.NODE_ID,
+        reason=data.get("reason", "no reason"),
+    )
+    if not ok:
+        return JsonResponse({"ok": False, "error": err}, status=400)
+    return JsonResponse({"ok": True})
+
+
+@require_GET
+def network_pending(request):
+    if not _check_token(request):
+        return JsonResponse({"error": "forbidden"}, status=403)
+    return JsonResponse({"pending": services.list_pending()})

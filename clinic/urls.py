@@ -4,14 +4,18 @@ from . import views, internal_views, network_views
 urlpatterns = [
     path("", views.index, name="clinic-index"),
     path("data/", views.data, name="clinic-data"),
+    path("blocks/", views.blocks, name="clinic-blocks"),
     path("doctor/", views.doctor_list, name="clinic-doctor-list"),
     path("doctor/assign/<int:patient_id>/", views.doctor_assign, name="clinic-doctor-assign"),
     path("internal/users", internal_views.sync_user, name="internal-sync-user"),
 
-    # UI страницы «Сеть»
     path("network/", views.network, name="clinic-network"),
-
-    # API для пиров
     path("network/height", network_views.network_height, name="network-height"),
     path("network/blocks", network_views.network_blocks, name="network-blocks"),
+    
+    # Новые для консенсуса
+    path("network/propose", network_views.network_propose, name="network-propose"),
+    path("network/confirm", network_views.network_confirm, name="network-confirm"),
+    path("network/reject",  network_views.network_reject,  name="network-reject"),
+    path("network/pending", network_views.network_pending, name="network-pending"),
 ]
