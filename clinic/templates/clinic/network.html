@@ -79,17 +79,6 @@
 <div class="card"><p>Соседи не настроены (пустой PEERS в .env).</p></div>
 {% endif %}
 
-<h3>Действия</h3>
-<form method="post" class="card">
-    {% csrf_token %}
-    <button type="submit" name="action" value="sync">
-        Синхронизироваться с соседями
-    </button>
-    <button type="submit" name="action" value="broadcast_last" style="margin-left:0.5rem;">
-        Разослать последний блок
-    </button>
-</form>
-
 {% if sync_report %}
 <h3>Отчёт синхронизации</h3>
 <table class="table">
