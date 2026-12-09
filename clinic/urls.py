@@ -13,14 +13,15 @@ urlpatterns = [
     path("internal/sync_doctor_patients", internal_views.sync_doctor_patients, name="internal-sync-doctor-patients"),
 
     path("network/", views.network, name="clinic-network"),
-    path("network/height", network_views.network_height, name="network-height"),
-    path("network/blocks", network_views.network_blocks, name="network-blocks"),
-    
-    # Новые для консенсуса
-    path("network/propose", network_views.network_propose, name="network-propose"),
-    path("network/confirm", network_views.network_confirm, name="network-confirm"),
-    path("network/reject",  network_views.network_reject,  name="network-reject"),
-    path("network/pending", network_views.network_pending, name="network-pending"),
+    path('network/height', network_views.network_height, name='network_height'),
+    path('network/blocks', network_views.network_blocks, name='network_blocks'),
+    path('network/propose', network_views.network_propose, name='network_propose'),
+    path('network/vote', network_views.network_vote, name='network_vote'),
+    path('network/finalize', network_views.network_finalize, name='network_finalize'),
+    path('network/pending', network_views.network_pending, name='network_pending'),
+    path('internal/propose_record', network_views.internal_propose_record, name='internal_propose_record'),
+    path('network/confirm', network_views.network_confirm, name='network-confirm'),
+    path('network/reject', network_views.network_reject, name='network-reject'),
 ]
 
 if settings.DEBUG:

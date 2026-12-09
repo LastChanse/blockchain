@@ -13,6 +13,12 @@ from .models import ChainBlock, DoctorProfile, PendingBlock
 GENESIS_PREV_HASH = "0" * 64
 
 
+class _ForwardedResult:
+    """Фиктивный объект, чтобы views.py думал, что блок создан локально."""
+    def __init__(self, index):
+        self.index = index
+        self.status = 'pending'
+
 def is_leader() -> bool:
     return settings.NODE_ID == getattr(settings, "LEADER_ID", "")
 
@@ -56,40 +62,29 @@ def _ensure_genesis():
 @transaction.atomic
 def add_block(patient, type_, payload, content_hash=""):
     _ensure_genesis()
-    
+
     block_payload = dict(payload) if payload else {}
     if patient:
         block_payload["patient_username"] = patient.username
-    
+
     last = ChainBlock.objects.select_for_update().order_by("-index").first()
+    next_index = last.index + 1
+
+    # Защита от гонки при двойном клике
+    if PendingBlock.objects.filter(index=next_index).exists():
+        raise ValueError(f"Блок #{next_index} уже находится в процессе согласования. Подождите пару секунд.")
+
     header = BlockHeader(prev_hash=last.hash, type=type_)
-    block = Block(index=last.index + 1, header=header, payload=block_payload)
-    
+    block = Block(index=next_index, header=header, payload=block_payload)
+
     log.log_block('create', index=block.index, details={
         'type': type_,
         'patient': patient.username if patient else None,
         'is_leader': is_leader(),
     })
-    
+
     if is_leader():
-        result = ChainBlock.objects.create(
-            patient=patient,
-            index=block.index,
-            timestamp=block.header.timestamp,
-            prev_hash=block.header.prev_hash,
-            hash=block.hash,
-            type=block.header.type,
-            payload=block.payload,
-            content_hash=block.header.content_hash,
-        )
-        log.log_block('finalize', index=block.index, details={'direct_write': True})
-        return result
-    else:
-        if PendingBlock.objects.filter(index=block.index).exists():
-            log.log_block('reject', index=block.index, details={'reason': 'already_pending'})
-            raise ValueError(f"Блок #{block.index} уже ожидает подтверждения.")
-            
-        result = PendingBlock.objects.create(
+        pending = PendingBlock.objects.create(
             index=block.index,
             type=block.header.type,
             timestamp=block.header.timestamp,
@@ -99,16 +94,191 @@ def add_block(patient, type_, payload, content_hash=""):
             content_hash=block.header.content_hash,
             proposed_by=settings.NODE_ID,
             approvals=[settings.NODE_ID],
-            status="pending"
+            status='pending'
         )
-        log.log_block('pending', index=block.index, details={'status': 'awaiting_consensus'})
-        return result
 
+        log.log_block('pending', index=block.index, details={
+            'status': 'awaiting_consensus',
+            'approvals': [settings.NODE_ID],
+        })
+
+        # Рассылаем propose только после успешного коммита транзакции
+        transaction.on_commit(lambda b=block: _broadcast_propose(b))
+        return pending
+    else:
+        # === МЫ НЕ ЛИДЕР. ПЕРЕСЫЛАЕМ ЗАПРОС ЛИДЕРУ ===
+        leader_url_val = leader_url()
+        if not leader_url_val:
+            raise ValueError("Не удалось определить адрес лидера для пересылки записи.")
+        
+        payload_to_send = dict(payload) if payload else {}
+        if patient:
+            payload_to_send["patient_username"] = patient.username
+            
+        data_to_send = {
+            "patient_id": patient.id if patient else None,
+            "patient_username": patient.username if patient else None,
+            "type": type_,
+            "payload": payload_to_send,
+            "content_hash": content_hash
+        }
+        
+        log.log_network('POST', f"{leader_url_val}/clinic/internal/propose_record", details={'action': 'forward_to_leader'})
+        
+        try:
+            response = log.network_request(
+                'POST',
+                f"{leader_url_val}/clinic/internal/propose_record",
+                json=data_to_send,
+                headers={"X-Internal-Token": settings.INTERNAL_SYNC_TOKEN},
+                timeout=5
+            )
+            res_data = response.json()
+            if response.status_code == 200 and res_data.get("ok"):
+                log.log_block('pending', index=res_data.get("index"), details={'forwarded_to': leader_url_val})
+                # Возвращаем фиктивный объект, чтобы views.py успешно сделал redirect
+                return _ForwardedResult(res_data.get("index"))
+            else:
+                raise ValueError(f"Ошибка на лидере: {res_data.get('error', 'Unknown error')}")
+        except Exception as e:
+            log.log_network('POST', f"{leader_url_val}/clinic/internal/propose_record", success=False, details={'error': str(e)})
+            raise ValueError(f"Не удалось переслать запись лидеру: {e}")
+        
+def _broadcast_propose(block):
+    """Лидер рассылает propose всем нодам из PEERS."""
+    data = {
+        "index": block.index,
+        "prev_hash": block.header.prev_hash,
+        "type": block.header.type,
+        "timestamp": block.header.timestamp,
+        "content_hash": block.header.content_hash,
+        "payload": block.payload,
+        "hash": block.hash,
+        "proposed_by": settings.NODE_ID
+    }
+
+    for peer in getattr(settings, "PEERS", []):
+        try:
+            log.network_request(
+                'POST',
+                f"{peer.rstrip('/')}/clinic/network/propose",
+                json=data,
+                headers={"X-Internal-Token": settings.INTERNAL_SYNC_TOKEN},
+                timeout=5
+            )
+        except Exception as e:
+            log.log_network(
+                'POST',
+                f"{peer.rstrip('/')}/clinic/network/propose",
+                success=False,
+                details={'error': str(e)}
+            )
+
+
+def process_vote(index: int, node_id: str, vote: bool, reason: str = ""):
+    if not is_leader():
+        raise PermissionError("Только лидер может собирать голоса")
+
+    with transaction.atomic():
+        try:
+            p = PendingBlock.objects.select_for_update().get(index=index)
+        except PendingBlock.DoesNotExist:
+            return False, "Pending block not found"
+
+        if p.status != 'pending':
+            if p.status == 'confirmed':
+                return True, "Already confirmed"
+            return False, f"Block is already {p.status}"
+
+        if vote:
+            if node_id not in p.approvals:
+                p.approvals = list(p.approvals) + [node_id]
+                p.save(update_fields=["approvals"])
+        else:
+            p.rejections = list(p.rejections) + [{"node_id": node_id, "reason": reason}]
+            p.status = 'rejected'
+            p.save(update_fields=["rejections", "status"])
+            return False, f"Rejected by {node_id}: {reason}"
+
+        current_approvals = len(p.approvals)
+        required_quorum = quorum_size()
+
+        if current_approvals >= required_quorum:
+            log.log_consensus('quorum_reached', block_index=index, details={'approvals': p.approvals})
+            _do_finalize_pending(p)
+            _broadcast_finalize(index)
+
+        return True, None
+
+
+def finalize_pending(index: int):
+    """Вызывается фолловером после получения finalize от лидера."""
+    with transaction.atomic():
+        try:
+            p = PendingBlock.objects.select_for_update().get(index=index)
+        except PendingBlock.DoesNotExist:
+            return False, "Pending block not found"
+
+        if p.status != 'pending':
+            return False, f"Block is already {p.status}"
+
+        _do_finalize_pending(p)
+    return True, None
+
+
+def _do_finalize_pending(p: PendingBlock):
+    """Внутренний helper: переносит PendingBlock в ChainBlock."""
+    patient_username = p.payload.get("patient_username")
+    patient = None
+    if patient_username:
+        try:
+            patient = User.objects.get(username=patient_username)
+        except User.DoesNotExist:
+            pass
+
+    if not ChainBlock.objects.filter(index=p.index).exists():
+        ChainBlock.objects.create(
+            patient=patient,
+            index=p.index,
+            timestamp=p.timestamp,
+            prev_hash=p.prev_hash,
+            hash=p.hash,
+            type=p.type,
+            payload=p.payload,
+            content_hash=p.content_hash,
+        )
+    
+    p.status = 'confirmed'
+    p.save(update_fields=["status"])
+
+    log.log_block('finalize', index=p.index, details={'consensus': True})
+
+
+def _broadcast_finalize(index: int):
+    """Лидер уведомляет все ноды, что блок зафиксирован."""
+    for peer in getattr(settings, "PEERS", []):
+        try:
+            log.network_request(
+                'POST',
+                f"{peer.rstrip('/')}/clinic/network/finalize",
+                json={"index": index},
+                headers={"X-Internal-Token": settings.INTERNAL_SYNC_TOKEN},
+                timeout=5
+            )
+        except Exception as e:
+            log.log_network(
+                'POST',
+                f"{peer.rstrip('/')}/clinic/network/finalize",
+                success=False,
+                details={'error': str(e)}
+            )
+
+
+# === Прочие функции ===
 
 def list_blocks(patient=None):
     qs = ChainBlock.objects.all().order_by("index")
     if patient:
-        # === Фильтруем по username из payload ИЛИ по patient_id ===
         qs = qs.filter(payload__patient_username=patient.username) | qs.filter(patient=patient)
     return list(qs)
 
@@ -132,14 +302,10 @@ def build_records_view(patient=None):
     for b in all_blocks:
         if b.type != "medical_record":
             continue
-        
-        # === Фильтрация по username из payload ===
         if patient:
             block_username = b.payload.get("patient_username")
-            # Показываем запись, если username совпадает ИЛИ patient_id совпадает (для старых записей)
             if block_username != patient.username and b.patient_id != patient.id:
                 continue
-            
         recomputed = _recompute(b)
         match = "OK" if b.hash == recomputed else "BROKEN"
         if b.index == 0:
@@ -219,7 +385,7 @@ def validate_chain():
                 error_info = {"index": b.index, "error": "Хэш содержимого записи не совпадает!"}
                 log.log_block('validate', index=b.index, success=False, details=error_info)
                 return False, error_info
-    
+
     log.log_block('validate', index=blocks[-1].index, success=True, details={'total_blocks': len(blocks)})
     return True, None
 
@@ -289,7 +455,7 @@ def add_block_from_dict(data):
                 'reason': 'patient_not_found',
                 'username': patient_username,
             })
-    
+
     result = ChainBlock.objects.create(
         patient=patient,
         index=int(data["index"]),
@@ -300,7 +466,7 @@ def add_block_from_dict(data):
         payload=data["payload"],
         content_hash=data["content_hash"],
     )
-    
+
     log.log_block('receive', index=result.index, details={
         'patient': patient_username,
         'type': data["type"],
@@ -308,7 +474,7 @@ def add_block_from_dict(data):
     return result
 
 
-# ---------- PENDING / КОНСЕНСУС ----------
+# === Статус pending (для UI) ===
 
 def list_pending():
     return [
@@ -326,6 +492,8 @@ def list_pending():
     ]
 
 
+# === Старые функции (оставляем для обратной совместимости с sync_chain и т.п.) ===
+
 @transaction.atomic
 def confirm_pending(index: int, node_id: str) -> tuple[bool, str | None]:
     try:
@@ -341,7 +509,6 @@ def confirm_pending(index: int, node_id: str) -> tuple[bool, str | None]:
         p.save(update_fields=["approvals"])
 
     if len(p.approvals) >= quorum_size():
-        # === Восстанавливаем patient при подтверждении ===
         patient_username = p.payload.get("patient_username")
         patient = None
         if patient_username:
@@ -349,7 +516,7 @@ def confirm_pending(index: int, node_id: str) -> tuple[bool, str | None]:
                 patient = User.objects.get(username=patient_username)
             except User.DoesNotExist:
                 pass
-        
+
         if not ChainBlock.objects.filter(index=p.index).exists():
             ChainBlock.objects.create(
                 patient=patient,
