@@ -8,6 +8,7 @@ urlpatterns = [
     path("doctor/", views.doctor_list, name="clinic-doctor-list"),
     path("doctor/assign/<int:patient_id>/", views.doctor_assign, name="clinic-doctor-assign"),
     path("internal/users", internal_views.sync_user, name="internal-sync-user"),
+    path("internal/sync_doctor_patients", internal_views.sync_doctor_patients, name="internal-sync-doctor-patients"),
 
     path("network/", views.network, name="clinic-network"),
     path("network/height", network_views.network_height, name="network-height"),

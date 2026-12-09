@@ -144,3 +144,40 @@ def network_pending(request):
     if not _check_token(request):
         return JsonResponse({"error": "forbidden"}, status=403)
     return JsonResponse({"pending": services.list_pending()})
+
+@csrf_exempt
+@require_POST
+def internal_propose_record(request):
+    """Внутренний эндпоинт ТОЛЬКО для лидера. Принимает данные от фолловеров."""
+    if not _check_token(request):
+        return JsonResponse({"error": "forbidden"}, status=403)
+    if not services.is_leader():
+        return JsonResponse({"error": "only leader accepts records"}, status=403)
+        
+    try:
+        data = json.loads(request.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "bad json"}, status=400)
+        
+    patient = None
+    if data.get("patient_id"):
+        try:
+            patient = User.objects.get(pk=data["patient_id"])
+        except User.DoesNotExist:
+            return JsonResponse({"error": "patient not found"}, status=400)
+    
+    # === ЭТАП 1: Передаем payload с patient_username ===
+    payload = data.get("payload", {})
+    if data.get("patient_username"):
+        payload["patient_username"] = data["patient_username"]
+            
+    try:
+        res = services.add_block(
+            patient=patient,
+            type_=data["type"],
+            payload=payload,
+            content_hash=data.get("content_hash", "")
+        )
+        return JsonResponse(res)
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=400)

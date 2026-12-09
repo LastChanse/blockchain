@@ -64,6 +64,8 @@
 <div class="card"><p>Записей пока нет.</p></div>
 {% endif %}
 
+{# === Показываем форму только врачам === #}
+{% if user.doctor_profile %}
 <hr style="margin: 2rem 0; border: 0; border-top: 1px solid #e5e7eb;">
 
 <h3>Добавить новую запись</h3>
@@ -83,4 +85,5 @@
     </div>
     <button type="submit" style="margin-top: 1rem;">Добавить запись в блокчейн</button>
 </form>
+{% endif %}
 {% endblock %}

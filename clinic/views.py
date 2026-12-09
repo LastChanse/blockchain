@@ -130,6 +130,7 @@ def doctor_assign(request, patient_id):
         if request.user.doctor_profile.patients.filter(pk=patient_id).exists():
             return redirect("clinic-doctor-list")
         services.assign_patient(request.user, patient_id)
+        sync_doctor_patients_to_clinics(request.user)
         return redirect("clinic-doctor-list")
     return render(request, "clinic/doctor_assign.html", {"patient_id": patient_id})
 
@@ -298,3 +299,32 @@ def network(request):
         "pending": services.list_pending(),
     })
     return render(request, "clinic/network.html", ctx)
+
+def sync_doctor_patients_to_clinics(doctor_user):
+    """Отправляет актуальный список пациентов врача на все клиники."""
+    from clinic.models import DoctorProfile
+    
+    try:
+        profile = DoctorProfile.objects.get(user=doctor_user)
+        # Собираем username всех прикрепленных пациентов
+        patient_usernames = list(profile.patients.values_list('username', flat=True))
+    except DoctorProfile.DoesNotExist:
+        patient_usernames = []
+
+    payload = {
+        "doctor_username": doctor_user.username,
+        "patient_usernames": patient_usernames,
+    }
+    headers = {"X-Internal-Token": settings.INTERNAL_SYNC_TOKEN}
+    peers = getattr(settings, "PEERS", [])
+    
+    for peer_url in peers:
+        try:
+            requests.post(
+                f"{peer_url}/clinic/internal/sync_doctor_patients",
+                json=payload, 
+                headers=headers, 
+                timeout=5,
+            )
+        except requests.RequestException:
+            pass

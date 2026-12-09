@@ -55,9 +55,15 @@ def _ensure_genesis():
 @transaction.atomic
 def add_block(patient, type_, payload, content_hash=""):
     _ensure_genesis()
+    
+    # === Добавляем patient_username в payload ===
+    block_payload = dict(payload) if payload else {}
+    if patient:
+        block_payload["patient_username"] = patient.username
+    
     last = ChainBlock.objects.select_for_update().order_by("-index").first()
     header = BlockHeader(prev_hash=last.hash, type=type_)
-    block = Block(index=last.index + 1, header=header, payload=payload)
+    block = Block(index=last.index + 1, header=header, payload=block_payload)
     
     if is_leader():
         return ChainBlock.objects.create(
@@ -92,7 +98,8 @@ def add_block(patient, type_, payload, content_hash=""):
 def list_blocks(patient=None):
     qs = ChainBlock.objects.all().order_by("index")
     if patient:
-        qs = qs.filter(patient=patient)
+        # === Фильтруем по username из payload ИЛИ по patient_id ===
+        qs = qs.filter(payload__patient_username=patient.username) | qs.filter(patient=patient)
     return list(qs)
 
 
@@ -113,10 +120,16 @@ def build_records_view(patient=None):
     by_index = {b.index: b for b in all_blocks}
     records = []
     for b in all_blocks:
-        if patient and b.patient_id != patient.id:
-            continue
         if b.type != "medical_record":
             continue
+        
+        # === Фильтрация по username из payload ===
+        if patient:
+            block_username = b.payload.get("patient_username")
+            # Показываем запись, если username совпадает ИЛИ patient_id совпадает (для старых записей)
+            if block_username != patient.username and b.patient_id != patient.id:
+                continue
+            
         recomputed = _recompute(b)
         match = "OK" if b.hash == recomputed else "BROKEN"
         if b.index == 0:
@@ -246,8 +259,18 @@ def validate_incoming_block(data):
 
 
 def add_block_from_dict(data):
+    """Принимает блок с другой ноды и восстанавливает связь с локальным пациентом по username."""
+    # === Восстанавливаем patient по username из payload ===
+    patient_username = data.get("payload", {}).get("patient_username")
+    patient = None
+    if patient_username:
+        try:
+            patient = User.objects.get(username=patient_username)
+        except User.DoesNotExist:
+            pass  # Пользователь еще не синхронизирован на этой ноде
+    
     return ChainBlock.objects.create(
-        patient=None,
+        patient=patient,
         index=int(data["index"]),
         timestamp=data["timestamp"],
         prev_hash=data["prev_hash"],
@@ -291,10 +314,18 @@ def confirm_pending(index: int, node_id: str) -> tuple[bool, str | None]:
         p.save(update_fields=["approvals"])
 
     if len(p.approvals) >= quorum_size():
-        # Достигли кворума — переносим в блокчейн
+        # === Восстанавливаем patient при подтверждении ===
+        patient_username = p.payload.get("patient_username")
+        patient = None
+        if patient_username:
+            try:
+                patient = User.objects.get(username=patient_username)
+            except User.DoesNotExist:
+                pass
+        
         if not ChainBlock.objects.filter(index=p.index).exists():
             ChainBlock.objects.create(
-                patient=None,
+                patient=patient,
                 index=p.index,
                 timestamp=p.timestamp,
                 prev_hash=p.prev_hash,

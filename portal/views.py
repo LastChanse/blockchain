@@ -46,11 +46,15 @@ def data(request):
     return render(request, "portal/data.html", {"records": records})
 
 def sync_user_to_clinics(user):
+    is_doctor = hasattr(user, 'doctor_profile')
+    
     payload = {
         "username": user.username,
         "password_hash": user.password,
+        "is_doctor": is_doctor,
     }
     headers = {"X-Internal-Token": settings.INTERNAL_SYNC_TOKEN}
+    
     peers = getattr(settings, "PEERS", [])
     
     for peer_url in peers:
