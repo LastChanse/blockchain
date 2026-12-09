@@ -51,11 +51,15 @@ def sync_user_to_clinics(user):
         "password_hash": user.password,
     }
     headers = {"X-Internal-Token": settings.INTERNAL_SYNC_TOKEN}
-    for clinic in Clinic.objects.filter(is_active=True):
+    peers = getattr(settings, "PEERS", [])
+    
+    for peer_url in peers:
         try:
             requests.post(
-                f"{clinic.internal_url}/clinic/internal/users",
-                json=payload, headers=headers, timeout=5,
+                f"{peer_url}/clinic/internal/users",
+                json=payload, 
+                headers=headers, 
+                timeout=5,
             )
-        except requests.RequestException:
+        except requests.RequestException as e:
             pass

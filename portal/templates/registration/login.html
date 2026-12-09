@@ -1,24 +1,27 @@
-{% extends "portal/base.html" %}
-
-{% block title %}Вход — Портал{% endblock %}
-
-{% block content %}
-<h2>Вход</h2>
-{% if form.errors %}
-    <p style="color:red">Неверный логин или пароль.</p>
-{% endif %}
-<form method="post" action="{% url 'login' %}">
-    {% csrf_token %}
-    <p>
-        <label>Логин:
-            <input type="text" name="username" required autofocus>
-        </label>
-    </p>
-    <p>
-        <label>Пароль:
-            <input type="password" name="password" required>
-        </label>
-    </p>
-    <button type="submit">Войти</button>
-</form>
-{% endblock %}
+{% load static %}
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Вход в систему</title>
+    <link rel="stylesheet" href="{% static 'css/style.css' %}">
+</head>
+<body class="theme-portal">
+    <div class="card" style="max-width: 400px; margin: 50px auto; text-align: center;">
+        <h2>Вход в систему</h2>
+        <form method="post" style="text-align: left;">
+            {% csrf_token %}
+            {{ form.as_p }}
+            <input type="hidden" name="next" value="{{ next }}">
+            <button type="submit" style="width: 100%; margin-top: 10px;">Войти</button>
+        </form>
+        {% if form.errors %}
+            <p style="color: #991b1b; margin-top: 10px;">Неверный логин или пароль</p>
+        {% endif %}
+        
+        <p style="margin-top: 20px; font-size: 0.9em;">
+            Нет аккаунта? <a href="/portal/register/">Зарегистрироваться на портале</a>
+        </p>
+    </div>
+</body>
+</html>

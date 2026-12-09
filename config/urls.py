@@ -1,45 +1,41 @@
-"""
-URL configuration for config project.
-
-The `urlpatterns` list routes URLs to views. For more information please see:
-    https://docs.djangoproject.com/en/6.0/topics/http/urls/
-Examples:
-Function views
-    1. Add an import:  from my_app import views
-    2. Add a URL to urlpatterns:  path('', views.home, name='home')
-Class-based views
-    1. Add an import:  from other_app.views import Home
-    2. Add a URL to urlpatterns:  path('', Home.as_view(), name='home')
-Including another URLconf
-    1. Import the include() function: from django.urls import include, path
-    2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
-"""
 from django.contrib import admin
 from django.urls import path, include
 from django.contrib.auth import views as auth_views
 from django.shortcuts import redirect
+from django.conf import settings
 
-# Умная функция перенаправления после входа
 def smart_login_redirect(request):
     if request.user.is_authenticated:
-        # Если есть профиль врача или это админ -> идем в клинику
-        if hasattr(request.user, 'doctor_profile') or request.user.is_superuser:
+        # ЕСЛИ МЫ НА УЗЛЕ КЛИНИКИ: все (и врачи, и пациенты) остаются в интерфейсе клиники
+        if settings.NODE_ROLE == 'clinic':
             return redirect('clinic-index')
-        # Иначе -> идем в портал
+        
+        # ЕСЛИ МЫ НА ПОРТАЛЕ: врачи идут в клинику, пациенты остаются на портале
         else:
-            return redirect('portal-index')
+            if hasattr(request.user, 'doctor_profile') or request.user.is_superuser:
+                return redirect('clinic-index')
+            else:
+                return redirect('portal-index')
+                
     return redirect('login')
 
 urlpatterns = [
     path("admin/", admin.site.urls),
     
-    # Стандартные страницы входа/выхода
+    # Стандартные страницы входа/выхода (нужны всем)
     path("accounts/login/", auth_views.LoginView.as_view(template_name="registration/login.html"), name="login"),
     path("accounts/logout/", auth_views.LogoutView.as_view(), name="logout"),
-    
-    # Наш умный редирект (сюда будет кидать после входа)
     path("accounts/redirect/", smart_login_redirect, name="smart-redirect"),
-
-    path("portal/", include("portal.urls")),
-    path("clinic/", include("clinic.urls")),
 ]
+
+# === РАЗДЕЛЕНИЕ ЗОН ОТВЕТСТВЕННОСТИ (с правильными префиксами) ===
+if settings.NODE_ROLE == 'portal':
+    # Портал видит ТОЛЬКО свои страницы по адресу /portal/...
+    urlpatterns += [
+        path("portal/", include("portal.urls")),
+    ]
+else:
+    # Клиники видят ТОЛЬКО свои страницы по адресу /clinic/...
+    urlpatterns += [
+        path("clinic/", include("clinic.urls")),
+    ]

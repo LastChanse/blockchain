@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${NODE_ROLE:=portal}"
-: "${NODE_ID:=portal}"
+:"${NODE_ROLE:=portal}"
+:"${NODE_ID:=portal}"
 export NODE_ROLE NODE_ID
 
 echo "[entrypoint] role=${NODE_ROLE} id=${NODE_ID}"
 
-# Ждём БД (psycopg3 умеет postgres:// URL напрямую)
+# Ждём БД
 if [[ -n "${DATABASE_URL:-}" ]]; then
   python - <<'PY'
 import os, sys, time, psycopg
@@ -28,10 +28,10 @@ python manage.py migrate --noinput
 python manage.py seed_genesis || true
 python manage.py collectstatic --noinput || true
 
+# Исправленный запуск gunicorn (убран дубль и добавлен слеш)
 exec gunicorn config.wsgi:application \
   --bind 0.0.0.0:8000 \
   --workers "${GUNICORN_WORKERS:-1}" \
   --threads "${GUNICORN_THREADS:-4}" \
   --access-logfile - \
-  --error-logfile -
   --error-logfile -

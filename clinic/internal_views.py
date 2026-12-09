@@ -5,7 +5,6 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 from django.conf import settings
 
-
 @csrf_exempt
 @require_POST
 def sync_user(request):
@@ -20,16 +19,13 @@ def sync_user(request):
 
     username = (data.get("username") or "").strip()
     password_hash = data.get("password_hash") or ""
+    
     if not username or not password_hash:
         return JsonResponse({"error": "username and password_hash required"}, status=400)
 
-    user, created = User.objects.get_or_create(
+    user, created = User.objects.update_or_create(
         username=username,
-        defaults={"password": password_hash},
+        defaults={"password": password_hash}
     )
-    if not created:
-        # Обновляем хеш, если пользователь уже был (идемпотентность)
-        user.password = password_hash
-        user.save(update_fields=["password"])
 
     return JsonResponse({"ok": True, "created": created, "username": username})

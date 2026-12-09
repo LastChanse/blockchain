@@ -19,10 +19,6 @@
                 {% if user.doctor_profile or user.is_superuser %}
                     <a href="{% url 'clinic-doctor-list' %}" id="link-clinic-doctor">Врач</a>
                 {% endif %}
-
-                {% if not user.doctor_profile and not user.is_superuser %}
-                    <a href="{% url 'portal-index' %}">Портал</a>
-                {% endif %}
             </div>
 
             <div class="user-info">
