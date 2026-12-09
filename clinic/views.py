@@ -200,101 +200,15 @@ def _collect_peers_info():
     return infos
 
 
-def _broadcast_last_block():
-    last = services._last_global()
-    if last is None:
-        return [{"peer": "—", "error": "локальная цепочка пуста"}]
-
-    block = {
-        "index": last.index,
-        "prev_hash": last.prev_hash,
-        "type": last.type,
-        "timestamp": last.timestamp,
-        "content_hash": last.content_hash,
-        "payload": last.payload,
-        "hash": last.hash,
-    }
-    results = []
-    for peer in _peers():
-        try:
-            results.append({"peer": peer, **_post_block(peer, block)})
-        except requests.RequestException as exc:
-            results.append({"peer": peer, "status_code": None, "error": str(exc)})
-    return results
-
-
-def _sync_from_peers():
-    local_index = services.local_height()
-    report = []
-    for peer in _peers():
-        rep = {"peer": peer, "accepted": 0, "errors": []}
-        try:
-            info = _fetch_peer_height(peer)
-            peer_height = int(info.get("height", -1))
-            if peer_height <= local_index:
-                report.append(rep)
-                continue
-            data = _fetch_peer_blocks(peer, since=local_index + 1)
-            for block in data.get("blocks", []):
-                ok, err = services.validate_incoming_block(block)
-                if not ok:
-                    rep["errors"].append({"index": block.get("index"), "error": err})
-                    break
-                services.add_block_from_dict(block)
-                rep["accepted"] += 1
-                local_index = block["index"]
-        except requests.RequestException as exc:
-            rep["errors"].append({"error": str(exc)})
-        report.append(rep)
-    return report
-
-
-def _classify_error(text: str) -> str:
-    """Грубая классификация ошибки для UI."""
-    if not text:
-        return "прочее"
-    t = text.lower()
-    if "timeout" in t or "timed out" in t:
-        return "тайм-аут"
-    if "mismatch" in t or "prev_hash" in t or "content_hash" in t or "hash" in t:
-        return "некорректный блок / подмена"
-    if "forbidden" in t or "token" in t:
-        return "нет доступа (токен)"
-    if "connection" in t or "refused" in t:
-        return "узел недоступен"
-    return "прочее"
-
 
 @login_required
 def network(request):
+    """Отображает статус сети и соседей."""
     peers_info = _collect_peers_info()
-    sync_report = None
-    broadcast_report = None
-
-    if request.method == "POST":
-        action = request.POST.get("action")
-        if action == "sync":
-            sync_report = _sync_from_peers()
-        elif action == "broadcast_last":
-            broadcast_report = _broadcast_last_block()
-
-    if sync_report is not None:
-        peers_info = _collect_peers_info()
-
-    # обогащаем отчёты типом ошибки для шаблона
-    if sync_report:
-        for r in sync_report:
-            for e in r.get("errors", []):
-                e["kind"] = _classify_error(e.get("error", ""))
-    if broadcast_report:
-        for r in broadcast_report:
-            r["kind"] = _classify_error(r.get("error", ""))
 
     ctx = _node_meta()
     ctx.update({
         "peers_info": peers_info,
-        "sync_report": sync_report,
-        "broadcast_report": broadcast_report,
         "local_height": services.local_height(),
         "peer_nodes_setting": settings.PEERS,
         "pending": services.list_pending(),
