@@ -1,3 +1,5 @@
+from django.conf import settings
+
 from django.urls import path
 from . import views, internal_views, network_views
 
@@ -20,3 +22,8 @@ urlpatterns = [
     path("network/reject",  network_views.network_reject,  name="network-reject"),
     path("network/pending", network_views.network_pending, name="network-pending"),
 ]
+
+if settings.DEBUG:
+    urlpatterns += [
+        path('debug/logs/', views.debug_logs, name='debug-logs'),
+    ]

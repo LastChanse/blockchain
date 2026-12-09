@@ -4,11 +4,12 @@ from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 from django.contrib.auth.models import User
 from django.contrib import messages
+from django.http import HttpResponseForbidden
 
 import requests
 
 from . import services
-from .models import DoctorProfile, ChainBlock
+from .models import DoctorProfile, ChainBlock, LogEntry
 
 
 def _require_doctor(user):
@@ -328,3 +329,45 @@ def sync_doctor_patients_to_clinics(doctor_user):
             )
         except requests.RequestException:
             pass
+
+
+def debug_logs(request):
+    """Страница просмотра логов (только в DEBUG режиме)."""
+    if not settings.DEBUG:
+        return HttpResponseForbidden("Debug logs are only available in DEBUG mode")
+    
+    # Фильтры из GET-параметров
+    category = request.GET.get('category', '')
+    level = request.GET.get('level', '')
+    node_id = request.GET.get('node_id', '')
+    search = request.GET.get('search', '')
+    limit = int(request.GET.get('limit', '200'))
+    
+    qs = LogEntry.objects.all()
+    if category:
+        qs = qs.filter(category=category)
+    if level:
+        qs = qs.filter(level=level)
+    if node_id:
+        qs = qs.filter(node_id=node_id)
+    if search:
+        qs = qs.filter(message__icontains=search)
+    
+    logs = qs[:limit]
+    
+    # Получаем уникальные значения для фильтров
+    all_categories = LogEntry.objects.values_list('category', flat=True).distinct()
+    all_nodes = LogEntry.objects.values_list('node_id', flat=True).distinct()
+    
+    context = {
+        'logs': logs,
+        'category': category,
+        'level': level,
+        'node_id': node_id,
+        'search': search,
+        'limit': limit,
+        'all_categories': all_categories,
+        'all_nodes': all_nodes,
+        'total_count': LogEntry.objects.count(),
+    }
+    return render(request, 'clinic/debug_logs.html', context)

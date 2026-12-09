@@ -4,6 +4,7 @@ from django.db import IntegrityError, transaction
 from django.shortcuts import redirect, render
 from django.contrib.auth.decorators import login_required
 
+from clinic import logger as log
 from clinic.services import get_or_create_doctor
 from clinic.services import build_records_view
 from config import settings
@@ -33,8 +34,12 @@ def register(request):
                 if role == "doctor":
                     get_or_create_doctor(user)
         except IntegrityError:
+            log.log_auth('register', username, success=False, details={'reason': 'user_exists'})
             return render(request, "portal/register.html",
                           {"error": "Пользователь уже существует"})
+        
+        log.log_auth('register', username, success=True, details={'role': role})
+
         sync_user_to_clinics(user)
         return redirect("login")
     return render(request, "portal/register.html")

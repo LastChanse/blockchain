@@ -1,0 +1,247 @@
+{% extends "clinic/base.html" %}
+
+{% block title %}Debug Logs — Узел клиники{% endblock %}
+
+{% block content %}
+<style>
+    .debug-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 1rem;
+    }
+    .debug-filters {
+        display: flex;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+        margin-bottom: 1rem;
+        padding: 1rem;
+        background: #f8fafc;
+        border-radius: 8px;
+    }
+    .debug-filters select, .debug-filters input {
+        padding: 6px 10px;
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+        font-size: 0.9rem;
+    }
+    .debug-filters button {
+        padding: 6px 14px;
+        background: #2563eb;
+        color: white;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+    }
+    .debug-filters a.clear-btn {
+        padding: 6px 14px;
+        background: #e5e7eb;
+        color: #374151;
+        border-radius: 4px;
+        text-decoration: none;
+        font-size: 0.9rem;
+    }
+    .log-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.85rem;
+    }
+    .log-table th {
+        background: #1e293b;
+        color: white;
+        padding: 8px;
+        text-align: left;
+        font-weight: 600;
+    }
+    .log-table td {
+        padding: 8px;
+        border-bottom: 1px solid #e5e7eb;
+        vertical-align: top;
+    }
+    .log-table tr:hover {
+        background: #f8fafc;
+    }
+    .log-level {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        text-transform: uppercase;
+    }
+    .log-level.info { background: #dbeafe; color: #1e40af; }
+    .log-level.warning { background: #fef3c7; color: #92400e; }
+    .log-level.error { background: #fee2e2; color: #991b1b; }
+    .log-level.success { background: #dcfce7; color: #166534; }
+    
+    .log-category {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-size: 0.75rem;
+        background: #e0e7ff;
+        color: #3730a3;
+    }
+    .log-time {
+        color: #64748b;
+        font-family: monospace;
+        font-size: 0.8rem;
+        white-space: nowrap;
+    }
+    .log-node {
+        font-family: monospace;
+        font-size: 0.8rem;
+        color: #475569;
+    }
+    .log-message {
+        font-family: monospace;
+        word-break: break-word;
+    }
+    .log-details {
+        font-size: 0.75rem;
+        color: #64748b;
+        margin-top: 4px;
+        font-family: monospace;
+        white-space: pre-wrap;
+        max-height: 100px;
+        overflow-y: auto;
+    }
+    .stats-bar {
+        display: flex;
+        gap: 1rem;
+        padding: 0.5rem 1rem;
+        background: #f1f5f9;
+        border-radius: 6px;
+        margin-bottom: 1rem;
+        font-size: 0.85rem;
+    }
+    .stats-bar span {
+        color: #475569;
+    }
+    .stats-bar strong {
+        color: #1e293b;
+    }
+    .auto-refresh-toggle {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+</style>
+
+<div class="debug-header">
+    <h2>🔍 Debug Logs <small style="color: #64748b;">(NODE: {{ request.session.node_id|default:"?" }})</small></h2>
+    <div class="auto-refresh-toggle">
+        <label>
+            <input type="checkbox" id="auto-refresh" checked>
+            Авто-обновление (5с)
+        </label>
+    </div>
+</div>
+
+<div class="stats-bar">
+    <span>Всего записей: <strong>{{ total_count }}</strong></span>
+    <span>Показано: <strong>{{ logs|length }}</strong></span>
+    <span>Текущая нода: <strong id="current-node">...</strong></span>
+</div>
+
+<form method="get" class="debug-filters">
+    <select name="category">
+        <option value="">Все категории</option>
+        {% for cat in all_categories %}
+            <option value="{{ cat }}" {% if category == cat %}selected{% endif %}>{{ cat }}</option>
+        {% endfor %}
+    </select>
+    
+    <select name="level">
+        <option value="">Все уровни</option>
+        <option value="info" {% if level == 'info' %}selected{% endif %}>Info</option>
+        <option value="warning" {% if level == 'warning' %}selected{% endif %}>Warning</option>
+        <option value="error" {% if level == 'error' %}selected{% endif %}>Error</option>
+        <option value="success" {% if level == 'success' %}selected{% endif %}>Success</option>
+    </select>
+    
+    <select name="node_id">
+        <option value="">Все ноды</option>
+        {% for node in all_nodes %}
+            <option value="{{ node }}" {% if node_id == node %}selected{% endif %}>{{ node }}</option>
+        {% endfor %}
+    </select>
+    
+    <input type="text" name="search" value="{{ search }}" placeholder="Поиск по сообщению...">
+    
+    <select name="limit">
+        <option value="50" {% if limit == 50 %}selected{% endif %}>50</option>
+        <option value="100" {% if limit == 100 %}selected{% endif %}>100</option>
+        <option value="200" {% if limit == 200 %}selected{% endif %}>200</option>
+        <option value="500" {% if limit == 500 %}selected{% endif %}>500</option>
+    </select>
+    
+    <button type="submit">Фильтр</button>
+    <a href="{% url 'debug-logs' %}" class="clear-btn">Сброс</a>
+</form>
+
+{% if logs %}
+<table class="log-table">
+    <thead>
+        <tr>
+            <th style="width: 140px;">Время</th>
+            <th style="width: 70px;">Уровень</th>
+            <th style="width: 100px;">Категория</th>
+            <th style="width: 80px;">Нода</th>
+            <th>Сообщение</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for log in logs %}
+        <tr>
+            <td class="log-time">{{ log.timestamp|date:"H:i:s.u" }}</td>
+            <td><span class="log-level {{ log.level }}">{{ log.level }}</span></td>
+            <td><span class="log-category">{{ log.category }}</span></td>
+            <td class="log-node">{{ log.node_id }}</td>
+            <td>
+                <div class="log-message">{{ log.message }}</div>
+                {% if log.details %}
+                <details>
+                    <summary style="cursor: pointer; color: #2563eb; font-size: 0.75rem;">Детали</summary>
+                    <div class="log-details">{{ log.details }}</div>
+                </details>
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<div class="card"><p>Логи пусты. Попробуйте выполнить какое-то действие (регистрация, создание блока и т.д.).</p></div>
+{% endif %}
+
+<script>
+    // Показываем текущую ноду
+    document.getElementById('current-node').textContent = '{{ request.META.HTTP_HOST|default:"?" }}';
+    
+    // Авто-обновление
+    let refreshInterval;
+    const checkbox = document.getElementById('auto-refresh');
+    
+    function startAutoRefresh() {
+        refreshInterval = setInterval(() => {
+            // Сохраняем текущие параметры формы
+            const params = new URLSearchParams(window.location.search);
+            params.set('_refresh', '1');
+            window.location.search = params.toString();
+        }, 5000);
+    }
+    
+    checkbox.addEventListener('change', (e) => {
+        if (e.target.checked) {
+            startAutoRefresh();
+        } else {
+            clearInterval(refreshInterval);
+        }
+    });
+    
+    if (checkbox.checked) {
+        startAutoRefresh();
+    }
+</script>
+{% endblock %}

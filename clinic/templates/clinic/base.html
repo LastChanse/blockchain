@@ -19,6 +19,10 @@
                 {% if user.doctor_profile or user.is_superuser %}
                     <a href="{% url 'clinic-doctor-list' %}" id="link-clinic-doctor">Врач</a>
                 {% endif %}
+
+                {% if debug %}
+                    <a href="{% url 'debug-logs' %}" style="color: #f59e0b;">Логи</a>
+                {% endif %}
             </div>
 
             <div class="user-info">

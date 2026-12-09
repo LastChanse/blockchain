@@ -62,3 +62,36 @@ class PendingBlock(models.Model):
 
     class Meta:
         ordering = ("index",)
+
+class LogEntry(models.Model):
+    """Запись лога для отладки распределенной системы."""
+    LEVEL_CHOICES = [
+        ('info', 'Info'),
+        ('warning', 'Warning'),
+        ('error', 'Error'),
+        ('success', 'Success'),
+    ]
+    CATEGORY_CHOICES = [
+        ('auth', 'Authentication'),
+        ('sync', 'Synchronization'),
+        ('block', 'Blockchain'),
+        ('consensus', 'Consensus'),
+        ('network', 'Network'),
+        ('system', 'System'),
+    ]
+    timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
+    level = models.CharField(max_length=10, choices=LEVEL_CHOICES, default='info')
+    category = models.CharField(max_length=20, choices=CATEGORY_CHOICES, db_index=True)
+    node_id = models.CharField(max_length=64, db_index=True)
+    message = models.TextField()
+    details = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ['-timestamp']
+        indexes = [
+            models.Index(fields=['-timestamp', 'category']),
+            models.Index(fields=['node_id', 'category']),
+        ]
+
+    def __str__(self):
+        return f"[{self.level.upper()}] {self.node_id}: {self.message[:50]}"

@@ -7,6 +7,7 @@ from django.db import transaction
 from core import Block, BlockHeader
 from core.block import canonical_json
 
+from . import logger as log
 from .models import ChainBlock, DoctorProfile, PendingBlock
 
 GENESIS_PREV_HASH = "0" * 64
@@ -56,7 +57,6 @@ def _ensure_genesis():
 def add_block(patient, type_, payload, content_hash=""):
     _ensure_genesis()
     
-    # === Добавляем patient_username в payload ===
     block_payload = dict(payload) if payload else {}
     if patient:
         block_payload["patient_username"] = patient.username
@@ -65,8 +65,14 @@ def add_block(patient, type_, payload, content_hash=""):
     header = BlockHeader(prev_hash=last.hash, type=type_)
     block = Block(index=last.index + 1, header=header, payload=block_payload)
     
+    log.log_block('create', index=block.index, details={
+        'type': type_,
+        'patient': patient.username if patient else None,
+        'is_leader': is_leader(),
+    })
+    
     if is_leader():
-        return ChainBlock.objects.create(
+        result = ChainBlock.objects.create(
             patient=patient,
             index=block.index,
             timestamp=block.header.timestamp,
@@ -76,12 +82,14 @@ def add_block(patient, type_, payload, content_hash=""):
             payload=block.payload,
             content_hash=block.header.content_hash,
         )
+        log.log_block('finalize', index=block.index, details={'direct_write': True})
+        return result
     else:
-        # Проверка: нет ли уже такого pending-блока
         if PendingBlock.objects.filter(index=block.index).exists():
+            log.log_block('reject', index=block.index, details={'reason': 'already_pending'})
             raise ValueError(f"Блок #{block.index} уже ожидает подтверждения.")
             
-        return PendingBlock.objects.create(
+        result = PendingBlock.objects.create(
             index=block.index,
             type=block.header.type,
             timestamp=block.header.timestamp,
@@ -93,6 +101,8 @@ def add_block(patient, type_, payload, content_hash=""):
             approvals=[settings.NODE_ID],
             status="pending"
         )
+        log.log_block('pending', index=block.index, details={'status': 'awaiting_consensus'})
+        return result
 
 
 def list_blocks(patient=None):
@@ -187,20 +197,30 @@ def validate_chain():
     by_index = {b.index: b for b in blocks}
     for b in blocks:
         if b.index > 0 and (b.index - 1) not in by_index:
-            return False, {"index": b.index, "error": f"Пропущен предыдущий блок (ожидался индекс {b.index - 1})"}
+            error_info = {"index": b.index, "error": f"Пропущен предыдущий блок (ожидался индекс {b.index - 1})"}
+            log.log_block('validate', index=b.index, success=False, details=error_info)
+            return False, error_info
         recomputed = _recompute(b)
         if b.hash != recomputed:
-            return False, {"index": b.index, "error": f"Хэш блока не совпадает! В БД: {b.hash[:8]}..., Пересчитан: {recomputed[:8]}..."}
+            error_info = {"index": b.index, "error": f"Хэш блока не совпадает! В БД: {b.hash[:8]}..., Пересчитан: {recomputed[:8]}..."}
+            log.log_block('validate', index=b.index, success=False, details=error_info)
+            return False, error_info
         if b.index > 0:
             prev = by_index[b.index - 1]
             if b.prev_hash != prev.hash:
-                return False, {"index": b.index, "error": f"Ссылка на предыдущий блок неверна! Указан: {b.prev_hash[:8]}..., Реальный: {prev.hash[:8]}..."}
+                error_info = {"index": b.index, "error": f"Ссылка на предыдущий блок неверна!"}
+                log.log_block('validate', index=b.index, success=False, details=error_info)
+                return False, error_info
         if b.type == "medical_record" and b.content_hash:
             recomputed_content_hash = hashlib.sha256(
                 canonical_json(b.payload).encode("utf-8")
             ).hexdigest()
             if b.content_hash != recomputed_content_hash:
-                return False, {"index": b.index, "error": "Хэш содержимого записи не совпадает (Content Hash mismatch)! Данные подменены."}
+                error_info = {"index": b.index, "error": "Хэш содержимого записи не совпадает!"}
+                log.log_block('validate', index=b.index, success=False, details=error_info)
+                return False, error_info
+    
+    log.log_block('validate', index=blocks[-1].index, success=True, details={'total_blocks': len(blocks)})
     return True, None
 
 
@@ -259,17 +279,18 @@ def validate_incoming_block(data):
 
 
 def add_block_from_dict(data):
-    """Принимает блок с другой ноды и восстанавливает связь с локальным пациентом по username."""
-    # === Восстанавливаем patient по username из payload ===
     patient_username = data.get("payload", {}).get("patient_username")
     patient = None
     if patient_username:
         try:
             patient = User.objects.get(username=patient_username)
         except User.DoesNotExist:
-            pass  # Пользователь еще не синхронизирован на этой ноде
+            log.log_block('receive', index=data.get("index"), success=False, details={
+                'reason': 'patient_not_found',
+                'username': patient_username,
+            })
     
-    return ChainBlock.objects.create(
+    result = ChainBlock.objects.create(
         patient=patient,
         index=int(data["index"]),
         timestamp=data["timestamp"],
@@ -279,6 +300,12 @@ def add_block_from_dict(data):
         payload=data["payload"],
         content_hash=data["content_hash"],
     )
+    
+    log.log_block('receive', index=result.index, details={
+        'patient': patient_username,
+        'type': data["type"],
+    })
+    return result
 
 
 # ---------- PENDING / КОНСЕНСУС ----------
