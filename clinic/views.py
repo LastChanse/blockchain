@@ -9,7 +9,7 @@ from django.http import HttpResponseForbidden
 import requests
 
 from . import services
-from .models import DoctorProfile, ChainBlock, LogEntry
+from .models import DoctorProfile, ChainBlock, LogEntry, PendingBlock
 
 
 def _require_doctor(user):
@@ -203,8 +203,43 @@ def _collect_peers_info():
 
 @login_required
 def network(request):
-    """Отображает статус сети и соседей."""
+    """Отображает статус сети, соседей и визуализацию блокчейна."""
+    from .models import ChainBlock, PendingBlock
+    
     peers_info = _collect_peers_info()
+
+    # Получаем подтверждённые блоки (финальные)
+    confirmed_blocks = ChainBlock.objects.all().order_by('index')
+    confirmed_indexes = set(confirmed_blocks.values_list('index', flat=True))
+
+    # Показываем только те pending-блоки, которых ещё нет в ChainBlock
+    pending_blocks = PendingBlock.objects.exclude(index__in=confirmed_indexes).order_by('index')
+
+    # Собираем единую цепочку без дубликатов
+    all_blocks = []
+    for b in confirmed_blocks:
+        css_class = 'genesis' if b.index == 0 else 'confirmed'
+        all_blocks.append({
+            'index': b.index,
+            'type': b.type,
+            'hash': b.hash,
+            'status': 'confirmed',
+            'approvals': '',
+            'css_class': css_class,
+        })
+    for p in pending_blocks:
+        css_class = 'rejected' if p.status == 'rejected' else 'pending'
+        all_blocks.append({
+            'index': p.index,
+            'type': p.type,
+            'hash': p.hash,
+            'status': p.status,
+            'approvals': len(p.approvals),
+            'css_class': css_class,
+        })
+
+    # Сортируем по индексу
+    all_blocks.sort(key=lambda x: x['index'])
 
     ctx = _node_meta()
     ctx.update({
@@ -212,6 +247,7 @@ def network(request):
         "local_height": services.local_height(),
         "peer_nodes_setting": settings.PEERS,
         "pending": services.list_pending(),
+        "all_blocks": all_blocks,
     })
     return render(request, "clinic/network.html", ctx)
 
