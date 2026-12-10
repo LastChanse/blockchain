@@ -12,8 +12,7 @@
         <nav>
             <div class="nav-links">
 				<a href="{% url 'portal-index' %}">Главная</a>
-				<a href="{% url 'portal-data' %}" id="link-portal-data">Данные</a>
-				
+
 				<!-- Кнопка "Узел клиники" видна ТОЛЬКО авторизованным врачам и суперюзерам -->
 				{% if user.is_authenticated and user.doctor_profile or user.is_superuser %}
 					<a href="{% url 'clinic-index' %}">Узел клиники</a>
@@ -21,17 +20,8 @@
 			</div>
 
             <div class="user-info">
-                {% if user.is_authenticated %}
-                    <span style="color: #cbd8e8;">Вы: <strong>{{ user.username }}</strong></span>
-                    <form method="post" action="{% url 'logout' %}" style="margin:0;">
-                        {% csrf_token %}
-                        <button type="submit">Выйти</button>
-                    </form>
-                {% else %}
-                    <!-- Кнопки для неавторизованных: Регистрация и Вход -->
-                    <a href="{% url 'portal-register' %}">Регистрация</a>
-                    <a href="{% url 'login' %}">Вход</a>
-                {% endif %}
+                <!-- Кнопки для неавторизованных: Регистрация и Вход -->
+                <a href="{% url 'portal-register' %}">Регистрация</a>
             </div>
         </nav>
     </header>

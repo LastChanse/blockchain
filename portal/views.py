@@ -2,13 +2,10 @@ from django.contrib.auth.models import User
 import requests
 from django.db import IntegrityError, transaction
 from django.shortcuts import redirect, render
-from django.contrib.auth.decorators import login_required
 
 from clinic import logger as log
 from clinic.services import get_or_create_doctor
-from clinic.services import build_records_view
 from config import settings
-from portal.models import Clinic
 
 def index(request):
     return render(request, "portal/index.html")
@@ -38,14 +35,8 @@ def register(request):
         log.log_auth('register', username, success=True, details={'role': role})
 
         sync_user_to_clinics(user)
-        return redirect("login")
+        return redirect("portal-index")
     return render(request, "portal/register.html")
-
-@login_required
-def data(request):
-    # Пациент просто смотрит свои данные
-    records = build_records_view(request.user)
-    return render(request, "portal/data.html", {"records": records})
 
 def sync_user_to_clinics(user):
     is_doctor = hasattr(user, 'doctor_profile')
