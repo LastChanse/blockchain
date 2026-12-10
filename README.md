@@ -39,12 +39,28 @@ Django + PostgreSQL: портал пациента и три узла клини
 
 Из корня проекта:
 
+ВНИМАНИЕ СЛЕДУЮЩУЮ КОМАНДУ ВЫПОЛНЯТЬ ТОЛЬКО ПРИ ОТСУТСТВИИ У ВАС СВОЕГО ФАЙЛА `.env`
+
 ```powershell
 copy .env.example .env
-docker compose build
+```
+
+Сборка и запуск
+
+Для разработки
+ВНИМАНИЕ ПЕРЕД ПЕРЕСБОРКОЙ ПРОВЕРЬ НЕ ПРИМЕНИЛИСЬ ЛИ ИЗМЕНЕНИЯ ИЗ КОДА АВТОМАТИЧЕСКИ
+
+```powershell
+docker compose build --no-cache
+```
+
+Для запуска на сервере
+
+```powershell
 docker compose up -d
 docker compose ps
 ```
+
 
 Ожидаемо: 5 контейнеров в состоянии `running` (db — `healthy`).
 
