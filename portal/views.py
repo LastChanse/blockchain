@@ -13,9 +13,6 @@ from portal.models import Clinic
 def index(request):
     return render(request, "portal/index.html")
 
-def apply(request):
-    return render(request, "portal/apply.html")
-
 def register(request):
     if request.method == "POST":
         username = request.POST.get("username", "").strip()
