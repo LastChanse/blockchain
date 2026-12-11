@@ -49,7 +49,7 @@ def _ensure_genesis():
         return
     
     # Фиксированный timestamp для детерминированного genesis
-    fixed_timestamp = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+    fixed_timestamp = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc).isoformat()
     
     header = BlockHeader(prev_hash=GENESIS_PREV_HASH, type="genesis", timestamp=fixed_timestamp)
     block = Block(index=0, header=header, payload={"msg": "genesis"})
@@ -165,6 +165,9 @@ def _broadcast_propose(block):
     }
 
     for peer in getattr(settings, "PEERS", []):
+        if settings.NODE_ID in peer:
+            continue  # Не отправляем сами себе — это deadlock!
+        
         try:
             log.network_request(
                 'POST',
@@ -264,6 +267,9 @@ def _do_finalize_pending(p: PendingBlock):
 def _broadcast_finalize(index: int):
     """Лидер уведомляет все ноды, что блок зафиксирован."""
     for peer in getattr(settings, "PEERS", []):
+        if settings.NODE_ID in peer:
+            continue  # Не отправляем сами себе — это deadlock!
+        
         try:
             log.network_request(
                 'POST',
@@ -302,17 +308,46 @@ def _recompute(b):
     return hashlib.sha256(canonical_json(body).encode("utf-8")).hexdigest()
 
 
-def build_records_view(patient=None):
+def build_records_view(user=None):
+    """
+    Возвращает записи с учётом прав:
+    - Суперпользователь: все записи
+    - Врач: записи только своих пациентов
+    - Пациент: только свои записи
+    - Без user: пустой список (безопасность)
+    """
+    if not user:
+        return []
+
     all_blocks = list(ChainBlock.objects.all().order_by("index"))
     by_index = {b.index: b for b in all_blocks}
     records = []
+
     for b in all_blocks:
         if b.type != "medical_record":
             continue
-        if patient:
-            block_username = b.payload.get("patient_username")
-            if block_username != patient.username and b.patient_id != patient.id:
+
+        block_patient_id = b.patient_id
+        block_username = b.payload.get("patient_username")
+
+        # СУПЕРПОЛЬЗОВАТЕЛЬ — видит всё
+        if user.is_superuser:
+            pass
+
+        # ВРАЧ — видит записи только своих пациентов
+        elif is_doctor(user):
+            try:
+                profile = user.doctor_profile
+                if not profile.patients.filter(pk=block_patient_id).exists():
+                    continue
+            except DoctorProfile.DoesNotExist:
                 continue
+
+        # ПАЦИЕНТ — видит только свои записи
+        else:
+            if block_patient_id != user.id and block_username != user.username:
+                continue
+
         recomputed = _recompute(b)
         match = "OK" if b.hash == recomputed else "BROKEN"
         if b.index == 0:
@@ -320,6 +355,7 @@ def build_records_view(patient=None):
         else:
             prev = by_index.get(b.index - 1)
             prev_link = "OK" if prev and b.prev_hash == prev.hash else "BROKEN"
+        
         records.append({
             "patient_name": b.payload.get("patient_name"),
             "diagnosis": b.payload.get("diagnosis"),
@@ -330,6 +366,7 @@ def build_records_view(patient=None):
             "match": match,
             "prev_link": prev_link,
         })
+    
     return records
 
 
@@ -408,6 +445,8 @@ def local_last_hash():
 
 
 def validate_incoming_block(data):
+    _ensure_genesis()
+
     required = ("index", "prev_hash", "type", "timestamp", "content_hash", "payload", "hash")
     for field in required:
         if field not in data:
@@ -452,6 +491,8 @@ def validate_incoming_block(data):
 
 
 def add_block_from_dict(data):
+    _ensure_genesis()
+    
     patient_username = data.get("payload", {}).get("patient_username")
     patient = None
     if patient_username:

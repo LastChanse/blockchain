@@ -28,7 +28,7 @@ services:
       NODE_ROLE: portal
       NODE_ID: portal
       DATABASE_URL: postgres://clinic:clinic@db:5432/portal
-      PEERS: "http://localhost:8081,http://localhost:8082,http://localhost:8083"
+      PEERS: "http://node0:8000,http://node1:8000,http://node2:8000"
       SYNC_INTERVAL: 2
     ports: ["8080:8000"]
     volumes:

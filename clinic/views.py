@@ -49,7 +49,7 @@ def data(request):
             target_patient = User.objects.get(username=patient_name)
         except User.DoesNotExist:
             return render(request, "clinic/data.html", {
-                "records": services.build_records_view(),
+                "records": services.build_records_view(request.user),
                 "is_valid": is_valid,
                 "error_info": error_info,
                 "error": f"Пациент с именем {patient_name} не найден"
@@ -59,7 +59,7 @@ def data(request):
             doctor_profile = request.user.doctor_profile
         except DoctorProfile.DoesNotExist:
             return render(request, "clinic/data.html", {
-                "records": services.build_records_view(None),
+                "records": services.build_records_view(request.user),
                 "is_valid": is_valid,
                 "error_info": error_info,
                 "error": "У текущего пользователя нет профиля врача",
@@ -67,7 +67,7 @@ def data(request):
 
         if not doctor_profile.patients.filter(pk=target_patient.pk).exists():
             return render(request, "clinic/data.html", {
-                "records": services.build_records_view(None),
+                "records": services.build_records_view(request.user),
                 "is_valid": is_valid,
                 "error_info": error_info,
                 "error": f"Пациент {patient_name} не закреплён за вами",
@@ -78,7 +78,6 @@ def data(request):
             "diagnosis": request.POST.get("diagnosis"),
         }
         
-        # --- ИСПРАВЛЕННЫЙ БЛОК ЛОГИКИ ---
         try:
             if services.is_leader():
                 services.add_block(target_patient, "medical_record", payload)
@@ -97,7 +96,7 @@ def data(request):
         return redirect(request.path)
 
     return render(request, "clinic/data.html", {
-        "records": services.build_records_view(),
+        "records": services.build_records_view(request.user),
         "is_valid": is_valid,
         "error_info": error_info,
     })
@@ -106,10 +105,45 @@ def data(request):
 @login_required
 def blocks(request):
     """Просмотр всей цепочки (все типы блоков)."""
+    if not (request.user.is_superuser or hasattr(request.user, 'doctor_profile')):
+        raise PermissionDenied("Доступ запрещён")
+    
     all_blocks = list(ChainBlock.objects.all().order_by("index"))
     is_valid, error_info = services.validate_chain()
+    
+    # Обрабатываем блоки: скрываем payload для чужих медицинских записей
+    blocks_data = []
+    for b in all_blocks:
+        payload = b.payload
+        
+        # Если это медицинская запись и пользователь не суперпользователь
+        if b.type == "medical_record" and not request.user.is_superuser:
+            # Проверяем, имеет ли врач право видеть этого пациента
+            if hasattr(request.user, 'doctor_profile'):
+                profile = request.user.doctor_profile
+                # Если пациент не закреплён за врачом — скрываем payload
+                if b.patient_id and not profile.patients.filter(pk=b.patient_id).exists():
+                    payload = {"[скрыто]": "медицинские данные защищены"}
+                elif not b.patient_id:
+                    # Если patient_id отсутствует (старые блоки), тоже скрываем
+                    payload = {"[скрыто]": "медицинские данные защищены"}
+            else:
+                # На всякий случай, если нет профиля врача
+                payload = {"[скрыто]": "медицинские данные защищены"}
+        
+        blocks_data.append({
+            "index": b.index,
+            "type": b.type,
+            "timestamp": b.timestamp,
+            "hash": b.hash,
+            "prev_hash": b.prev_hash,
+            "content_hash": b.content_hash,
+            "payload": payload,
+            "patient_id": b.patient_id,
+        })
+    
     return render(request, "clinic/blocks.html", {
-        "blocks": all_blocks,
+        "blocks": blocks_data,
         "is_valid": is_valid,
         "error_info": error_info,
     })
@@ -117,6 +151,9 @@ def blocks(request):
 
 @login_required
 def doctor_list(request):
+    if not hasattr(request.user, 'doctor_profile'):
+        raise PermissionDenied("Доступ запрещён")
+    
     _require_doctor(request.user)
     return render(request, "clinic/doctor_list.html", {
         "patients": services.list_available_patients(request.user),
@@ -204,7 +241,8 @@ def _collect_peers_info():
 @login_required
 def network(request):
     """Отображает статус сети, соседей и визуализацию блокчейна."""
-    from .models import ChainBlock, PendingBlock
+    if not request.user.is_superuser:
+        raise PermissionDenied("Доступ запрещён")
     
     peers_info = _collect_peers_info()
 

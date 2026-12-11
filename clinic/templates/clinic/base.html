@@ -12,12 +12,18 @@
         <nav>
             <div class="nav-links">
                 <a href="{% url 'clinic-index' %}">Главная</a>
-                <a href="{% url 'clinic-data' %}" id="link-clinic-data">Данные</a>
-                <a href="{% url 'clinic-blocks' %}">Блоки</a>
-                <a href="{% url 'clinic-network' %}">Сеть</a>
+                <a href="{% url 'clinic-data' %}">Данные</a>
 
-                {% if user.doctor_profile or user.is_superuser %}
-                    <a href="{% url 'clinic-doctor-list' %}" id="link-clinic-doctor">Врач</a>
+                {% if user.is_superuser or user.doctor_profile %}
+                    <a href="{% url 'clinic-blocks' %}">Блоки</a>
+                {% endif %}
+
+                {% if user.doctor_profile %}
+                    <a href="{% url 'clinic-doctor-list' %}">Врач</a>
+                {% endif %}
+
+                {% if user.is_superuser %}
+                    <a href="{% url 'clinic-network' %}">Сеть</a>
                 {% endif %}
 
                 {% if debug %}

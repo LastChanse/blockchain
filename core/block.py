@@ -4,6 +4,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 
+def _normalize(value):
+    if isinstance(value, dict):
+        return {str(k): _normalize(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalize(v) for v in value]
+    return value
+
 def canonical_json(obj) -> str:
     """
     Каноничное JSON-представление для подсчёта хэша.
@@ -14,12 +21,6 @@ def canonical_json(obj) -> str:
       - не-ASCII не экранируется (ensure_ascii=False);
       - NaN/Infinity запрещены (allow_nan=False).
     """
-    def _normalize(value):
-        if isinstance(value, dict):
-            return {str(k): _normalize(v) for k, v in value.items()}
-        if isinstance(value, (list, tuple)):
-            return [_normalize(v) for v in value]
-        return value
 
     return json.dumps(
         _normalize(obj),
