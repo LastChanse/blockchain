@@ -1,4 +1,6 @@
+from datetime import datetime, timezone
 import hashlib
+
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -45,8 +47,13 @@ def _last_global():
 def _ensure_genesis():
     if ChainBlock.objects.exists():
         return
-    header = BlockHeader(prev_hash=GENESIS_PREV_HASH, type="genesis")
+    
+    # Фиксированный timestamp для детерминированного genesis
+    fixed_timestamp = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+    
+    header = BlockHeader(prev_hash=GENESIS_PREV_HASH, type="genesis", timestamp=fixed_timestamp)
     block = Block(index=0, header=header, payload={"msg": "genesis"})
+    
     ChainBlock.objects.create(
         patient=None,
         index=0,
