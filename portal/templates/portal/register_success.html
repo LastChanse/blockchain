@@ -1,0 +1,18 @@
+{% extends "portal/base.html" %}
+
+{% block title %}Регистрация успешна — Портал{% endblock %}
+
+{% block content %}
+<h2>✅ Регистрация успешна!</h2>
+
+<p>Пользователь <strong>{{ username }}</strong> (роль: {{ role }}) успешно зарегистрирован.</p>
+
+<p>Теперь войдите в систему на узле клиники:</p>
+<ul>
+    <li><a href="http://localhost:8081/accounts/login/" target="_blank">Клиника 1 (localhost:8081)</a></li>
+    <li><a href="http://localhost:8082/accounts/login/" target="_blank">Клиника 2 (localhost:8082)</a></li>
+    <li><a href="http://localhost:8083/accounts/login/" target="_blank">Клиника 3 (localhost:8083)</a></li>
+</ul>
+
+<p><a href="{% url 'portal-index' %}">← Вернуться на главную портала</a></p>
+{% endblock %}

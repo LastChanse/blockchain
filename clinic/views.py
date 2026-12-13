@@ -26,7 +26,7 @@ def _node_meta():
         "is_leader": settings.NODE_ID == getattr(settings, "LEADER_ID", ""),
         "leader_id": getattr(settings, "LEADER_ID", ""),
         "quorum": getattr(settings, "QUORUM", 2),
-        "total_nodes": 1 + len(peers),
+        "total_nodes": len(peers),
     }
 
 

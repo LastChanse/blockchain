@@ -1,0 +1,63 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Вход в систему</title>
+    <link rel="stylesheet" href="{% static 'css/style.css' %}">
+</head>
+<body class="theme-clinic">
+    <header class="clinic-header">
+        <h1>Медицинский блокчейн</h1>
+    </header>
+
+    <main>
+        <h2>Вход в систему</h2>
+        
+        {% if form.errors %}
+            <p style="color: #dc2626; background: #fee2e2; padding: 0.75rem; border-radius: 6px; margin-bottom: 1rem;">
+                Неверный логин или пароль. Обратите внимание, что оба поля чувствительны к регистру.
+            </p>
+        {% endif %}
+
+        {% if next %}
+            {% if user.is_authenticated %}
+                <p style="color: #dc2626; background: #fee2e2; padding: 0.75rem; border-radius: 6px; margin-bottom: 1rem;">
+                    У вашего аккаунта нет доступа к этой странице.
+                </p>
+            {% else %}
+                <p style="color: #6b7280; margin-bottom: 1rem;">
+                    Пожалуйста, войдите в систему, чтобы получить доступ к запрошенной странице.
+                </p>
+            {% endif %}
+        {% endif %}
+
+        <form method="post" action="{% url 'login' %}">
+            {% csrf_token %}
+            
+            <label>
+                Имя пользователя:
+                <input type="text" name="username" id="id_username" autofocus required>
+            </label>
+            
+            <label>
+                Пароль:
+                <input type="password" name="password" id="id_password" required>
+            </label>
+
+            <input type="hidden" name="next" value="{{ next }}">
+
+            <button type="submit" style="margin-top: 1rem;">Войти</button>
+        </form>
+
+        <p style="margin-top: 2rem; font-size: 0.9rem; color: #6b7280; text-align: center;">
+            Нет аккаунта? <a href="http://localhost:8080/portal/register/">Зарегистрироваться на портале</a>
+        </p>
+    </main>
+
+    <footer>
+        &copy; 2026 Медицинский блокчейн. Все права защищены.
+    </footer>
+</body>
+</html>

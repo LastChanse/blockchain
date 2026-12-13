@@ -16,26 +16,27 @@ def smart_login_redirect(request):
                 return redirect('clinic-index')
             else:
                 return redirect('portal-index')
-                
-    return redirect('login')
+    
+    # Если не аутентифицирован — редиректим на клинику для входа
+    return redirect('clinic-index')
 
 urlpatterns = [
     path("admin/", admin.site.urls),
     
-    # Стандартные страницы входа/выхода (нужны всем)
-    path("accounts/login/", auth_views.LoginView.as_view(template_name="registration/login.html"), name="login"),
+    # Logout доступен всем (чтобы можно было выйти откуда угодно)
     path("accounts/logout/", auth_views.LogoutView.as_view(), name="logout"),
     path("accounts/redirect/", smart_login_redirect, name="smart-redirect"),
 ]
 
-# === РАЗДЕЛЕНИЕ ЗОН ОТВЕТСТВЕННОСТИ (с правильными префиксами) ===
+# === РАЗДЕЛЕНИЕ ЗОН ОТВЕТСТВЕННОСТИ ===
 if settings.NODE_ROLE == 'portal':
-    # Портал видит ТОЛЬКО свои страницы по адресу /portal/...
+    # Портал: только регистрация
     urlpatterns += [
         path("portal/", include("portal.urls")),
     ]
 else:
-    # Клиники видят ТОЛЬКО свои страницы по адресу /clinic/...
+    # Клиники: вход + интерфейс
     urlpatterns += [
+        path("accounts/login/", auth_views.LoginView.as_view(template_name="registration/login.html"), name="login"),
         path("clinic/", include("clinic.urls")),
     ]

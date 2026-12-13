@@ -198,12 +198,21 @@ def network_finalize(request):
     except (ValueError, UnicodeDecodeError):
         return JsonResponse({"error": "bad json"}, status=400)
 
-    ok, err = services.finalize_pending(int(data["index"]))
+    index = int(data["index"])
+    
+    # Если блок уже в цепочке — всё ок, не ошибка
+    if ChainBlock.objects.filter(index=index).exists():
+        return JsonResponse({"ok": True, "status": "already_confirmed"})
+
+    ok, err = services.finalize_pending(index)
 
     if not ok:
+        # Если уже подтверждён или не найден — тоже считаем успехом
+        if "already" in err.lower() or "not found" in err.lower():
+            return JsonResponse({"ok": True, "status": "already_done"})
         return JsonResponse({"ok": False, "error": err}, status=400)
 
-    log.log_block('finalize', index=int(data["index"]), details={'received_finalize': True})
+    log.log_block('finalize', index=index, details={'received_finalize': True})
     return JsonResponse({"ok": True, "status": "confirmed"})
 
 

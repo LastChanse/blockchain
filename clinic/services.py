@@ -38,11 +38,6 @@ def leader_url() -> str | None:
 def quorum_size() -> int:
     return int(getattr(settings, "QUORUM", 2))
 
-
-def _last_global():
-    return ChainBlock.objects.order_by("-index").first()
-
-
 @transaction.atomic
 def _ensure_genesis():
     if ChainBlock.objects.exists():
@@ -229,8 +224,13 @@ def finalize_pending(index: int):
         except PendingBlock.DoesNotExist:
             return False, "Pending block not found"
 
-        if p.status != 'pending':
-            return False, f"Block is already {p.status}"
+        # Если блок уже подтверждён — это успех (идемпотентность), а не ошибка!
+        if p.status == 'confirmed':
+            return True, "Already confirmed"
+            
+        # Если блок был отклонён — тогда да, это ошибка
+        if p.status == 'rejected':
+            return False, f"Block is already rejected"
 
         _do_finalize_pending(p)
     return True, None
@@ -288,12 +288,6 @@ def _broadcast_finalize(index: int):
 
 
 # === Прочие функции ===
-
-def list_blocks(patient=None):
-    qs = ChainBlock.objects.all().order_by("index")
-    if patient:
-        qs = qs.filter(payload__patient_username=patient.username) | qs.filter(patient=patient)
-    return list(qs)
 
 
 def _recompute(b):
@@ -377,11 +371,6 @@ def is_doctor(user):
 def get_or_create_doctor(user):
     profile, _ = DoctorProfile.objects.get_or_create(user=user)
     return profile
-
-
-def list_all_patients():
-    return User.objects.filter(doctor_profile__isnull=True).order_by("username")
-
 
 def list_available_patients(doctor_user):
     profile = get_or_create_doctor(doctor_user)

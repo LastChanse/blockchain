@@ -35,7 +35,10 @@ def register(request):
         log.log_auth('register', username, success=True, details={'role': role})
 
         sync_user_to_clinics(user)
-        return redirect("portal-index")
+        return render(request, "portal/register_success.html", {
+            "username": username,
+            "role": role,
+        })
     return render(request, "portal/register.html")
 
 def sync_user_to_clinics(user):
