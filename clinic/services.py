@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 import hashlib
+import requests
+import threading
 
 
 from django.conf import settings
@@ -142,6 +144,17 @@ def add_block(patient, type_, payload, content_hash=""):
                 return _ForwardedResult(res_data.get("index"))
             else:
                 raise ValueError(f"Ошибка на лидере: {res_data.get('error', 'Unknown error')}")
+        except requests.exceptions.ConnectionError as e:
+            log.log_network('POST', f"{leader_url_val}/clinic/internal/propose_record", success=False, details={'error': 'leader_unreachable'})
+            raise ValueError("Лидер недоступен. Создание записей временно невозможно.")
+        except requests.exceptions.Timeout:
+            log.log_network('POST', f"{leader_url_val}/clinic/internal/propose_record", success=False, details={'error': 'leader_timeout'})
+            raise ValueError("Лидер не отвечает (таймаут соединения). Попробуйте позже.")
+        except requests.exceptions.RequestException as e:
+            log.log_network('POST', f"{leader_url_val}/clinic/internal/propose_record", success=False, details={'error': str(e)})
+            raise ValueError(f"Ошибка связи с лидером: {type(e).__name__}")
+        except ValueError:
+            raise
         except Exception as e:
             log.log_network('POST', f"{leader_url_val}/clinic/internal/propose_record", success=False, details={'error': str(e)})
             raise ValueError(f"Не удалось переслать запись лидеру: {e}")
@@ -159,10 +172,7 @@ def _broadcast_propose(block):
         "proposed_by": settings.NODE_ID
     }
 
-    for peer in getattr(settings, "PEERS", []):
-        if settings.NODE_ID in peer:
-            continue  # Не отправляем сами себе — это deadlock!
-        
+    def send_to_peer(peer):
         try:
             log.network_request(
                 'POST',
@@ -178,6 +188,14 @@ def _broadcast_propose(block):
                 success=False,
                 details={'error': str(e)}
             )
+
+    threads = []
+    for peer in getattr(settings, "PEERS", []):
+        if settings.NODE_ID in peer:
+            continue  # Не отправляем сами себе
+        t = threading.Thread(target=send_to_peer, args=(peer,), daemon=True)
+        t.start()
+        threads.append(t)
 
 
 def process_vote(index: int, node_id: str, vote: bool, reason: str = ""):
@@ -266,10 +284,7 @@ def _do_finalize_pending(p: PendingBlock):
 
 def _broadcast_finalize(index: int):
     """Лидер уведомляет все ноды, что блок зафиксирован."""
-    for peer in getattr(settings, "PEERS", []):
-        if settings.NODE_ID in peer:
-            continue  # Не отправляем сами себе — это deadlock!
-        
+    def send_to_peer(peer):
         try:
             log.network_request(
                 'POST',
@@ -285,6 +300,14 @@ def _broadcast_finalize(index: int):
                 success=False,
                 details={'error': str(e)}
             )
+
+    threads = []
+    for peer in getattr(settings, "PEERS", []):
+        if settings.NODE_ID in peer:
+            continue
+        t = threading.Thread(target=send_to_peer, args=(peer,), daemon=True)
+        t.start()
+        threads.append(t)
 
 
 # === Прочие функции ===

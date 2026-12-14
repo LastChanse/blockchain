@@ -212,11 +212,55 @@ docker compose exec node1 python manage.py shell -c "from clinic import services
 **Ожидаемо:**
 
 ```
-ValueError: Не удалось переслать запись лидеру: HTTPConnectionPool(host='node0', port=8000): ... NameResolutionError ...
+ValueError: Лидер недоступен. Создание записей временно невозможно.
 exit status 1
 node1 pending: []
 node1 valid: (True, None)
 node1 height: N   # не выросло
+```
+
+### 4. При упавшем фолловере система работает
+Останавливаем одну из нод (не лидера). Запись создается, кворум достигается, блок добавляется.
+
+* Останавливаем фолловера (например, node2)
+```powershell
+docker compose stop node2
+```
+
+* Создаем запись на лидере (node0). 
+```powershell
+docker compose exec node0 python manage.py shell -c "
+from django.db import transaction
+from django.contrib.auth.models import User
+from clinic import services
+import time
+
+u = User.objects.first()
+with transaction.atomic():
+    res = services.add_block(u, 'medical_record', {'patient_name': u.username, 'diagnosis': 'test_offline_follower'})
+    print('Block created, index:', res.index)
+
+# Даем 1.5 секунды на асинхронную сетевую рассылку и обработку голосов от node1
+time.sleep(1.5)
+
+print('node0 valid:', services.validate_chain())
+print('node0 height:', services.local_height())
+print('node0 pending:', services.list_pending()) # Должно быть пусто, кворум достигнут
+"
+```
+
+* Возвращаем ноду в строй
+```powershell
+docker compose start node2
+```
+
+**Ожидаемо:**
+
+```
+Block created, index: 14
+node0 valid: (True, None)
+node0 height: 14
+node0 pending: []
 ```
 
 ## 7. API
