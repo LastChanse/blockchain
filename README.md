@@ -154,79 +154,70 @@ blockchain-dev/
 
 Все команды — из корня проекта. `TOKEN` ниже — значение `INTERNAL_SYNC_TOKEN` из `.env` (по умолчанию `change-me-internal-token`).
 
-### Тест 1 — позитив: блок доезжает до другой ноды
+### 1. Слом хэша отображается
 
-**Что делаем:** создаём запись на `node0` и синхронизируем `node1`.
-
-```powershell
-docker compose exec node0 python manage.py shell -c "from clinic import services; print('node0 height:', services.local_height())"
-docker compose exec node1 python manage.py sync_chain
-docker compose exec node1 python manage.py shell -c "from clinic import services; print('node1 height:', services.local_height()); print('valid:', services.validate_chain())"
-```
-
-**Что получаем:** `node0 height: N`, затем `accepted block ...`, затем `node1 height: N` и `valid: (True, None)`.
-
-### Тест 2 — негатив: подменённый хеш
-
-**Что делаем:** берём блок `index=1` с `node0`, подменяем `hash` на `"0"*64` и отправляем POST на `node1`.
+Ломаем `payload` блока `index=1` **на `node0`** и показываем, что `validate_chain()` возвращает `False`.
 
 ```powershell
-docker compose exec node0 python manage.py shell -c "import requests; from clinic.models import ChainBlock; b=ChainBlock.objects.get(index=1); d={'index':b.index,'prev_hash':b.prev_hash,'type':b.type,'timestamp':b.timestamp,'content_hash':b.content_hash,'payload':b.payload,'hash':'0'*64}; r=requests.post('http://node1:8000/clinic/network/blocks',headers={'X-Internal-Token':'change-me-internal-token'},json=d); print(r.status_code, r.text)"
+docker compose exec node0 python manage.py shell -c "from clinic.models import ChainBlock; b=ChainBlock.objects.get(index=1); p=dict(b.payload); p['diagnosis']='TAMPERED'; b.payload=p; b.save(); print('payload changed ->', b.payload)"
+
+docker compose exec node0 python manage.py shell -c "from clinic import services; print('valid after tamper:', services.validate_chain())"
 ```
 
-**Что получаем:** `400 {"ok": false, "error": "hash mismatch: sent=0000…, computed=…"}`.
+**Ожидаемо:**
 
-### Тест 3 — негатив: неверный `prev_hash`
+```
+payload changed -> {'diagnosis': 'TAMPERED', 'patient_name': 'test123'}
+valid after tamper: (False, {'index': 1, 'error': 'Хэш блока не совпадает! В БД: 47a005a2..., Пересчитан: cf9d2b87...'})
+```
 
-**Что делаем:** подменяем `prev_hash` на `"0"*64`.
+Также видно в UI: `/clinic/blocks/` — блок помечен `BROKEN`, `/clinic/network/` — общая картина.
+
+---
+
+### 2. Восстановление хэша
+
+Чиним `node0`: удаляем повреждённый блок и забираем эталонный `index=1` у живого пира (`node1`), затем `add_block_from_dict` пересчитывает/фиксирует блок.
 
 ```powershell
-docker compose exec node0 python manage.py shell -c "import requests; from clinic.models import ChainBlock; b=ChainBlock.objects.get(index=1); d={'index':b.index,'prev_hash':'0'*64,'type':b.type,'timestamp':b.timestamp,'content_hash':b.content_hash,'payload':b.payload,'hash':b.hash}; r=requests.post('http://node1:8000/clinic/network/blocks',headers={'X-Internal-Token':'change-me-internal-token'},json=d); print(r.status_code, r.text)"
+docker compose exec node0 python manage.py shell -c "import requests; from django.conf import settings; from clinic.models import ChainBlock; from clinic import services; h={'X-Internal-Token': settings.INTERNAL_SYNC_TOKEN}; r=requests.get('http://node1:8000/clinic/network/blocks', params={'from':1}, headers=h).json(); good=r['blocks'][0]; ChainBlock.objects.filter(index=1).delete(); services.add_block_from_dict(good); print('restored block1, valid:', services.validate_chain())"
 ```
 
-**Что получаем:** `400 {"ok": false, "error": "prev_hash mismatch: expected …, got …"}`.
+**Ожидаемо:**
 
-### Тест 4 — негатив: разрыв индекса
+```
+restored block1, valid: (True, None)
+```
 
-**Что делаем:** подменяем `index` на `local_height + 2`.
+> Если чините `node1` — поменяйте хост-источник на `http://node0:8000` и выполняйте команду в контейнере `node1`.
+
+---
+
+### 3. При упавшем лидере записи не добавляются
+
+Останавливаем лидера, пытаемся создать запись на фолловере — получаем ошибку пересылки, блок **не создаётся**, цепочка фолловера остаётся валидной.
 
 ```powershell
-docker compose exec node0 python manage.py shell -c "import requests; from clinic.models import ChainBlock; b=ChainBlock.objects.get(index=1); d={'index':b.index+2,'prev_hash':b.prev_hash,'type':b.type,'timestamp':b.timestamp,'content_hash':b.content_hash,'payload':b.payload,'hash':b.hash}; r=requests.post('http://node1:8000/clinic/network/blocks',headers={'X-Internal-Token':'change-me-internal-token'},json=d); print(r.status_code, r.text)"
+docker compose stop node0
 ```
-
-**Что получаем:** `400 {"ok": false, "error": "index gap: expected …, got …"}`.
-
-### Тест 5 — негатив: подменённый `payload`
-
-**Что делаем:** для `medical_record` меняем `payload` (но оставляем старый `content_hash`).
 
 ```powershell
-docker compose exec node0 python manage.py shell -c "import requests; from clinic.models import ChainBlock; b=ChainBlock.objects.get(index=1); p=dict(b.payload); p['diagnosis']='HACKED'; d={'index':b.index,'prev_hash':b.prev_hash,'type':b.type,'timestamp':b.timestamp,'content_hash':b.content_hash,'payload':p,'hash':b.hash}; r=requests.post('http://node1:8000/clinic/network/blocks',headers={'X-Internal-Token':'change-me-internal-token'},json=d); print(r.status_code, r.text)"
+docker compose exec node1 python manage.py shell -c "from django.contrib.auth.models import User; from clinic import services; u=User.objects.first(); services.add_block(u, 'medical_record', {'patient_name': u.username, 'diagnosis': 'test'})"
 ```
-
-**Что получаем:** `400 {"ok": false, "error": "hash mismatch: …"}` или `content_hash mismatch` — в зависимости от того, что пересчитается первым.
-
-### Тест 6 — негатив: неверный токен
-
-**Что делаем:** запрашиваем `/height` с неверным `X-Internal-Token`.
 
 ```powershell
-docker compose exec node0 python manage.py shell -c "import requests; r=requests.get('http://node1:8000/clinic/network/height',headers={'X-Internal-Token':'wrong'}); print(r.status_code, r.text)"
+docker compose exec node1 python manage.py shell -c "from clinic import services; print('node1 pending:', services.list_pending()); print('node1 valid:', services.validate_chain()); print('node1 height:', services.local_height())"
 ```
 
-**Что получаем:** `403 {"error": "forbidden"}`.
+**Ожидаемо:**
 
-### Тест 7 — проверка целостности цепочки
-
-**Что делаем:** прогоняем валидацию цепочки на каждом узле.
-
-```powershell
-docker compose exec node0 python manage.py shell -c "from clinic import services; print('node0:', services.validate_chain())"
-docker compose exec node1 python manage.py shell -c "from clinic import services; print('node1:', services.validate_chain())"
-docker compose exec node2 python manage.py shell -c "from clinic import services; print('node2:', services.validate_chain())"
 ```
-
-**Что получаем:** `node0: (True, None)`, `node1: (True, None)`, `node2: (True, None)`.
+ValueError: Не удалось переслать запись лидеру: HTTPConnectionPool(host='node0', port=8000): ... NameResolutionError ...
+exit status 1
+node1 pending: []
+node1 valid: (True, None)
+node1 height: N   # не выросло
+```
 
 ## 7. API
 
