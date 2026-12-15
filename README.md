@@ -263,6 +263,67 @@ node0 height: 14
 node0 pending: []
 ```
 
+
+### 5. Обрезание цепочки с конца (диапазон)
+
+Удаляем несколько последних блоков на `node0`, показываем, что `validate_chain()` всё ещё `True` (цепочка связна, просто короче), но высота уменьшилась. Затем догоняем у живого пира `node1` все недостающие блоки.
+
+```powershell
+docker compose exec node0 python manage.py shell -c "from clinic.models import ChainBlock; from clinic import services; cutoff=services.local_height()-2; ChainBlock.objects.filter(index__gt=cutoff).delete(); print('node0 height:', services.local_height()); print('valid:', services.validate_chain())"
+
+docker compose exec node0 python manage.py shell -c "import requests; from django.conf import settings; from clinic import services; h={'X-Internal-Token': settings.INTERNAL_SYNC_TOKEN}; from_idx=services.local_height()+1; r=requests.get('http://node1:8000/clinic/network/blocks', params={'from':from_idx}, headers=h).json(); [services.add_block_from_dict(b) for b in r['blocks']]; print('node0 height restored:', services.local_height()); print('valid:', services.validate_chain())"
+```
+
+**Ожидаемо:**
+
+```
+node0 height: N-3
+valid: (True, None)
+node0 height restored: N
+valid: (True, None)
+```
+
+---
+
+### 6. Обрезание цепочки до определённого блока (диапазон)
+
+Оставляем на `node0` только блоки с `index <= 1`, остальные удаляем. `validate_chain()` остаётся `True` (цепочка связна), но высота падает. Затем догоняем у живого пира `node1` все блоки с `index >= 2`.
+
+```powershell
+docker compose exec node0 python manage.py shell -c "from clinic.models import ChainBlock; from clinic import services; ChainBlock.objects.filter(index__gt=1).delete(); print('node0 height:', services.local_height()); print('valid:', services.validate_chain())"
+
+docker compose exec node0 python manage.py shell -c "import requests; from django.conf import settings; from clinic import services; h={'X-Internal-Token': settings.INTERNAL_SYNC_TOKEN}; from_idx=services.local_height()+1; r=requests.get('http://node1:8000/clinic/network/blocks', params={'from':from_idx}, headers=h).json(); [services.add_block_from_dict(b) for b in r['blocks']]; print('node0 height restored:', services.local_height()); print('valid:', services.validate_chain())"
+```
+
+**Ожидаемо:**
+
+```
+node0 height: 1
+valid: (True, None)
+node0 height restored: N
+valid: (True, None)
+```
+
+---
+
+### 7. Подмена самого хэша (без изменения данных)
+
+Меняем поле `hash` блока `index=1` на `"0"*64`, **не трогая** `payload` и `content_hash`. `validate_chain()` возвращает `False` с ошибкой несовпадения хэша. Затем восстанавливаем блок из живого пира `node1`.
+
+```powershell
+docker compose exec node0 python manage.py shell -c "from clinic.models import ChainBlock; from clinic import services; b=ChainBlock.objects.get(index=1); b.hash='0'*64; b.save(); print('hash tampered ->', b.hash); print('valid:', services.validate_chain())"
+
+docker compose exec node0 python manage.py shell -c "import requests; from django.conf import settings; from clinic.models import ChainBlock; from clinic import services; h={'X-Internal-Token': settings.INTERNAL_SYNC_TOKEN}; r=requests.get('http://node1:8000/clinic/network/blocks', params={'from':1}, headers=h).json(); good=r['blocks'][0]; ChainBlock.objects.filter(index=1).delete(); services.add_block_from_dict(good); print('restored block1, valid:', services.validate_chain())"
+```
+
+**Ожидаемо:**
+
+```
+hash tampered -> 0000000000000000000000000000000000000000000000000000000000000000
+valid: (False, {'index': 1, 'error': 'Хэш блока не совпадает! В БД: 00000000..., Пересчитан: 47a005a2...'})
+restored block1, valid: (True, None)
+```
+
 ## 7. API
 
 Полное описание эндпоинтов, форматов запросов/ответов и кодов ошибок — в [API.md](API.md).
